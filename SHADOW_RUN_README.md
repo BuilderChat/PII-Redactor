@@ -59,8 +59,6 @@ These are read directly by CentralApp’s in-process redactor runtime.
 | `PII_REDACTOR_ALLOWLIST_CACHE_ENABLED` | bool | `true` | Enables local allowlist cache used by shadow DB refreshes. |
 | `PII_REDACTOR_ALLOWLIST_CACHE_DIR` | string | `.cache/non_name_allowlists` | Local cache dir for compiled allowlist term sets. |
 | `PII_REDACTOR_ALLOWLIST_CACHE_MAX_TERMS` | int | `50000` | Maximum allowlist terms retained per scope. |
-| `PII_REDACTOR_REQUIRE_GLINER` | bool | `false` | Fail startup unless GLiNER detector is available. |
-| `PII_REDACTOR_REQUIRE_PRESIDIO` | bool | `false` | Fail startup unless Presidio detector is available. |
 | `PII_REDACTOR_ALLOW_RAW_REPLACEMENTS` | bool | `false` | Controls whether raw replacements can be exposed by redactor outputs. |
 
 ## Recommended Safe Shadow Profile
@@ -105,7 +103,6 @@ Rollups include:
 
 1. CentralApp image/runtime must include `PII-Redactor/` directory.
 2. In-process redactor uses `PII_REDACTOR_*` env vars directly from CentralApp runtime.
-3. If strict detector requirements are enabled (`PII_REDACTOR_REQUIRE_GLINER=true`, `PII_REDACTOR_REQUIRE_PRESIDIO=true`), required packages/models must be available in the same runtime image.
 
 ## Rollback
 

@@ -25,7 +25,7 @@ from src.transcript_replay import TranscriptTurn, replay_transcript
     ],
 )
 def test_prompted_surname_continuation(prompt, answer, expected, first, last):
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     result = engine.redact(answer, PIIVault(), previous_assistant_message=prompt)
     assert result.redacted_text == expected
     assert result.replacements == {"<fn_1>": first, "<ln_1>": last}
@@ -35,7 +35,7 @@ def test_prompted_surname_continuation(prompt, answer, expected, first, last):
 @pytest.mark.parametrize("connector", [" and ", " and my ", ", ", "; ", " "])
 def test_explicit_labels_keep_separate_entities(prompt, connector):
     answer = f"First name is Victor{connector}last name is Doyon"
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         answer, PIIVault(), previous_assistant_message=prompt
     )
     assert result.redacted_text == f"First name is <fn_1>{connector}last name is <ln_1>"
@@ -56,7 +56,7 @@ def test_explicit_labels_keep_separate_entities(prompt, connector):
     ],
 )
 def test_continuation_does_not_infer_first_name_from_prose(prompt, answer, expected):
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         answer, PIIVault(), previous_assistant_message=prompt
     )
     assert result.redacted_text == expected
@@ -64,7 +64,7 @@ def test_continuation_does_not_infer_first_name_from_prose(prompt, answer, expec
 
 
 def test_surname_continuation_respects_non_name_allowlist():
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         "Acme and last name is Doyon", PIIVault(),
         previous_assistant_message="What's your first name?", non_name_allowlist=["Acme"],
     )
@@ -80,7 +80,7 @@ def test_audit_replay_captures_both_name_fields_after_email(prefix, prompt):
             TranscriptTurn("assistant", prompt),
             TranscriptTurn("user", f"{prefix}Victor and last name is Doyon"),
         ],
-        engine=PIIEngine(use_presidio=False, use_gliner=False),
+        engine=PIIEngine(),
     )
     assert result.user_turns[-1].redacted_text == f"{prefix}<fn_1> and last name is <ln_1>"
     assert result.token_to_value == {
@@ -93,7 +93,7 @@ def test_last_name_question_reuses_first_name_without_surname_binding(known_firs
     vault = PIIVault()
     if known_first:
         vault.register("fn", "Victor")
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         "Victor and last name is Doyon, victor@example.com", vault,
         previous_assistant_message="What's your last name?",
     )
@@ -112,7 +112,7 @@ def test_last_name_question_reuses_first_name_without_surname_binding(known_firs
     ("General Manager and last name is Doyon", "General Manager and last name is <ln_1>"),
 ])
 def test_last_name_question_preserves_surnames_and_non_name_prose(answer, expected):
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         answer, PIIVault(), previous_assistant_message="What's your last name?",
     )
     assert result.redacted_text == expected
@@ -121,7 +121,7 @@ def test_last_name_question_preserves_surnames_and_non_name_prose(answer, expect
 
 @pytest.mark.parametrize("label", ["last name", "surname", "family name"])
 def test_reversed_bare_label_reply_still_captures_surname(label):
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(f"Doyon {label}", PIIVault())
+    result = PIIEngine().redact(f"Doyon {label}", PIIVault())
     assert result.redacted_text == f"<ln_1> {label}"
     assert result.replacements == {"<ln_1>": "Doyon"}
 
@@ -129,7 +129,7 @@ def test_reversed_bare_label_reply_still_captures_surname(label):
 @pytest.mark.parametrize("leading", ["Please", "No", "General Manager", "Windsor"])
 def test_whitespace_assertion_does_not_turn_non_name_prefix_into_person(leading):
     text = leading + " last name is doyon"
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         text, PIIVault(), previous_assistant_message="What's your first name?",
         non_name_allowlist=["Windsor"],
     )
@@ -138,7 +138,7 @@ def test_whitespace_assertion_does_not_turn_non_name_prefix_into_person(leading)
 
 
 def test_whitespace_assertion_does_not_infer_first_name_without_name_question():
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         "Victor last name is doyon", PIIVault(), previous_assistant_message="What's your role?",
     )
     assert result.redacted_text == "Victor last name is <ln_1>"
@@ -153,7 +153,7 @@ def test_reported_whitespace_reply_keeps_first_name_binding_on_repeat():
         TranscriptTurn("user", "Avery"),
         TranscriptTurn("assistant", "What is your first name?"),
         TranscriptTurn("user", "First name is Avery"),
-    ], engine=PIIEngine(use_presidio=False, use_gliner=False))
+    ], engine=PIIEngine())
     assert result.user_turns[0].redacted_text == "<fn_1> last name is <ln_1>"
     assert result.user_turns[1].redacted_text == "<fn_1>"
     assert result.user_turns[2].redacted_text == "First name is <fn_1>"

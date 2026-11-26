@@ -71,7 +71,7 @@ docker exec -i -w /app pii-redactor-dev python - <<'PY'
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
 from src.transcript_replay import TranscriptTurn, replay_transcript
-engine = PIIEngine(use_presidio=False, use_gliner=False)
+engine = PIIEngine()
 result = engine.redact('phone- Avery Doyon- 202-555-0143', PIIVault())
 assert result.redacted_text == 'phone- <fn_1> <ln_1>- <ph_1>'
 result = replay_transcript([

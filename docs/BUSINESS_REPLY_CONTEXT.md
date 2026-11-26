@@ -97,7 +97,7 @@ database access, or provider sends:
 docker exec -i -w /app pii-redactor-dev python - <<'PY'
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
-engine = PIIEngine(use_presidio=False, use_gliner=False)
+engine = PIIEngine()
 vault = PIIVault()
 r = engine.redact("name's Avery. email is avery@example.com", vault,
                   previous_assistant_message="What's your first name?")

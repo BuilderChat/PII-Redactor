@@ -56,7 +56,7 @@ docker exec -i -w /app pii-redactor-dev python - <<'PY'
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
 from src.transcript_replay import TranscriptTurn, replay_transcript
-engine = PIIEngine(use_presidio=False, use_gliner=False)
+engine = PIIEngine()
 prompt = "Is that email correct? And what's your last name, in case they need it?"
 answer = 'correct email last name doyon'
 result = engine.redact(answer, PIIVault(), previous_assistant_message=prompt)

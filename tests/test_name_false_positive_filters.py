@@ -8,7 +8,7 @@ def _redact(
     non_name_allowlist: list[str] | None = None,
     pending_name_fields: list[str] | None = None,
 ) -> str:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     return engine.redact(
         text,
@@ -64,7 +64,7 @@ def test_still_redacts_explicit_name_intro() -> None:
     assert _redact(text) == "My name is <fn_1> <ln_1>"
 
 
-def test_misspelled_namie_intro_redacts_full_name_without_gliner() -> None:
+def test_misspelled_namie_intro_redacts_full_name() -> None:
     text = "hi my namie is jon matte. i am hoping to build a home in the wilmington area"
     assert _redact(text) == (
         "hi my namie is <fn_1> <ln_1>. i am hoping to build a home in the wilmington area"
@@ -93,6 +93,22 @@ def test_explicit_name_intro_stops_before_question_tail() -> None:
 def test_explicit_full_name_intro_stops_before_question_tail() -> None:
     text = "my name is Pat Bennett how are you"
     assert _redact(text) == "my name is <fn_1> <ln_1> how are you"
+
+
+def test_explicit_name_intro_preserves_additive_too() -> None:
+    assert _redact("my name is jon too") == "my name is <fn_1> too"
+    assert _redact("My name is Avery Morgan too.") == "My name is <fn_1> <ln_1> too."
+    assert _redact("my name is jon too and I want prices") == "my name is <fn_1> too and I want prices"
+
+
+def test_prompted_name_reply_preserves_additive_too_and_explicit_surname() -> None:
+    assert _redact("Jon too!", previous_assistant_message="What's your first name?") == "<fn_1> too!"
+    assert _redact("Avery Morgan too.", previous_assistant_message="What's your full name?") == "<fn_1> <ln_1> too."
+    assert _redact("My name is Avery Too") == "My name is <fn_1> <ln_1>"
+    assert _redact("my last name is Too") == "my last name is <ln_1>"
+    assert _redact("Cypres II too", previous_assistant_message="What's your full name?", non_name_allowlist=["Cypress II"]) == (
+        "Cypres II too"
+    )
 
 
 def test_single_word_reply_is_not_name_without_assistant_name_prompt() -> None:
@@ -163,10 +179,10 @@ def test_prompted_first_and_last_name_request_does_not_redact_city_state_reply()
 def test_first_name_prompt_redacts_two_person_full_names_with_suffix() -> None:
     prompt = "Got it! I have your phone number. What's your first name?"
     assert _redact("Sebero Marin jr & Erika Canela", previous_assistant_message=prompt) == (
-        "<fn_1> <ln_1> jr & <fn_2> <ln_2>"
+        "<fn_1> <ln_1> & <fn_2> <ln_2>"
     )
     assert _redact("Sebero Marin Sr. + Erika Canela", previous_assistant_message=prompt) == (
-        "<fn_1> <ln_1> Sr. + <fn_2> <ln_2>"
+        "<fn_1> <ln_1> + <fn_2> <ln_2>"
     )
 
 
@@ -184,7 +200,7 @@ def test_first_name_prompt_two_person_shape_requires_clean_tail() -> None:
 
 
 def test_related_person_full_name_is_redacted_without_name_prompt() -> None:
-    engine = PIIEngine(use_gliner=False, use_presidio=False)
+    engine = PIIEngine()
     vault = PIIVault()
     assert engine.redact("My name is Martin So", vault).redacted_text == "My name is <fn_1> <ln_1>"
 
@@ -274,7 +290,7 @@ def test_phone_with_slash_separators_is_detected() -> None:
 
 
 def test_phone_prompt_detects_unusual_three_four_three_grouping() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     prompt = "Perfect! Do you have a phone number I can add?"
     result = engine.redact("306 5260 260", vault, previous_assistant_message=prompt)
@@ -287,7 +303,7 @@ def test_unusual_three_four_three_grouping_requires_phone_prompt() -> None:
 
 
 def test_repeat_detected_name_is_redacted_again_in_same_vault_thread() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     first = engine.redact("My name is Nancy Seawright", vault).redacted_text
     second = engine.redact("Thank you, Nancy Seawright and referrals.", vault).redacted_text
@@ -336,7 +352,7 @@ def test_full_name_prompt_with_first_name_and_email_redacts_first_name_and_email
 
 
 def test_first_name_plus_contact_is_reused_on_follow_up_in_same_vault() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     prompt = "Please share your first and last name and the best way to reach you."
     first = engine.redact(
@@ -367,7 +383,7 @@ def test_last_name_labelled_reply_redacts_last_name_without_prompt() -> None:
 
 
 def test_repeat_name_matches_compact_and_spaced_variants() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     prompt = "What's your first name and best phone number?"
     first = engine.redact("AgentDan, 682.360.6692", vault, previous_assistant_message=prompt).redacted_text
@@ -433,7 +449,7 @@ def test_keyed_names_field_redacts_first_and_last_initial_plus_contact() -> None
 
 
 def test_prompted_last_name_after_first_name_capture_uses_ln_token() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     first_prompt = "What's your first name?"
     last_prompt = "Thanks, Olujoke! I have your first name. Last name? Email or phone number?"
@@ -495,7 +511,7 @@ def test_full_name_prompt_accepts_unicode_last_name() -> None:
 
 
 def test_last_name_prompt_with_known_first_and_contact_redacts_last_name_token() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     first_prompt = "What's your first name?"
     last_prompt = "Thanks, Linda! I have your first name. I need last name and email or phone number."
@@ -531,6 +547,43 @@ def test_location_context_short_reply_is_not_treated_as_name() -> None:
     assert _redact("Grand Prairie", previous_assistant_message=prompt) == "Grand Prairie"
 
 
+def test_community_manager_contact_offer_allows_a_three_part_name() -> None:
+    text = "\nAvery Morgan Whitcombe."
+    for prompt in (
+        "Would you like me to collect your contact info so the community manager can schedule a tour?",
+        "Can I share your contact information with our community sales manager?",
+    ):
+        assert _redact(text, previous_assistant_message=prompt) == "\n<fn_1> <mn1_1> <ln_1>."
+        assert _redact(text, previous_assistant_message=prompt, pending_name_fields=["first_name"]) == (
+            "\n<fn_1> <mn1_1> <ln_1>."
+        )
+
+
+def test_real_location_and_plan_questions_survive_the_community_manager_cue() -> None:
+    text = "Avery Morgan Whitcombe"
+    offer = "Can I collect your contact info for the community manager?"
+    for prompt in (
+        "Which community should the manager schedule your tour at?",
+        f"{offer} Which community are you interested in?",
+        f"{offer} Which floor plan are you interested in?",
+    ):
+        assert _redact(text, previous_assistant_message=prompt) == text
+
+
+def test_community_manager_contact_offer_preserves_non_name_replies() -> None:
+    prompt = "Can I collect your contact details for the community manager?"
+    for text, allowlist in (
+        ("Avery Morgan Whitcombe", ["Avery Morgan Whitcombe"]),
+        ("Avery Morgn Whitcombe", ["Avery Morgan Whitcombe"]),
+        ("Cypres II", ["Cypress II"]),
+        ("Cypress II", []),
+        ("Avery Morgan II", []),
+        ("Grand Prairie", []),
+        ("Zqx Zzyw Qxx", []),
+    ):
+        assert _redact(text, previous_assistant_message=prompt, non_name_allowlist=allowlist) == text
+
+
 def test_contact_lookup_phrase_is_not_treated_as_user_name() -> None:
     text = "EMAIL ADDRESS FOR MATT CONEDERA"
     assert _redact(text) == text
@@ -540,6 +593,24 @@ def test_location_context_does_not_disable_explicit_name_intro() -> None:
     prompt = "Which community are you interested in?"
     text = "My name is John Smith"
     assert _redact(text, previous_assistant_message=prompt) == "My name is <fn_1> <ln_1>"
+
+
+def test_bare_region_coverage_phrase_stays_visible_without_an_allowlist() -> None:
+    for text in ("\nNew Jersey Beyond", "New York Beyond.", "New Jersey and Beyond"):
+        vault = PIIVault()
+        result = PIIEngine().redact(text, vault)
+
+        assert result.redacted_text == text
+        assert result.replacements == {}
+        assert vault.items() == {}
+
+
+def test_region_coverage_guard_preserves_name_detection_with_name_evidence() -> None:
+    assert _redact("Avery Morgan Beyond") == "<fn_1> <mn1_1> <ln_1>"
+    assert _redact("My name is New Jersey Beyond") == "My name is <fn_1> <mn1_1> <ln_1>"
+    assert _redact("New Jersey Beyond", previous_assistant_message="What's your full name?") == (
+        "<fn_1> <mn1_1> <ln_1>"
+    )
 
 
 def test_business_signature_company_name_is_not_redacted() -> None:
@@ -560,7 +631,7 @@ def test_full_name_prompt_with_city_first_token_and_phone_redacts_name() -> None
 
 
 def test_name_correction_reply_redacts_updated_last_name_near_match() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     first_prompt = "What's your first and last name?"
     correction_prompt = "Thanks, Dean! What's your preferred contact method—email or phone number?"
@@ -571,7 +642,7 @@ def test_name_correction_reply_redacts_updated_last_name_near_match() -> None:
 
 
 def test_name_correction_single_word_last_name_restores_ln_token() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     first_prompt = "What's your first and last name?"
     correction_prompt = "What's your preferred contact method—email or phone number?"
@@ -584,7 +655,7 @@ def test_name_correction_single_word_last_name_restores_ln_token() -> None:
 
 
 def test_name_correction_with_negative_contact_reply_updates_last_name_token() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     _ = engine.redact("Victoria", vault, previous_assistant_message="What's your first name?").redacted_text
     initial = engine.redact(
@@ -603,7 +674,7 @@ def test_name_correction_with_negative_contact_reply_updates_last_name_token() -
 
 
 def test_name_correction_negative_contact_tail_requires_near_match() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     _ = engine.redact("Victoria", vault, previous_assistant_message="What's your first name?").redacted_text
     _ = engine.redact(
@@ -744,7 +815,7 @@ def test_first_name_prompt_with_inline_email_and_phone_redacts_first_name() -> N
 
 
 def test_email_prompt_joins_short_digit_fragment_before_email() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     prompt = "Just for backup, what's the best email to reach you at?"
     result = engine.redact("Brenda J5 19@yahoo.com.", vault, previous_assistant_message=prompt)
@@ -753,7 +824,7 @@ def test_email_prompt_joins_short_digit_fragment_before_email() -> None:
 
 
 def test_email_prompt_joins_name_fragment_before_short_common_domain_email() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     prompt = "To book a home, I'll need your email or phone number. Which would you prefer?"
     result = engine.redact("my email is salmafirdous 52@yahoo.com", vault, previous_assistant_message=prompt)
@@ -762,7 +833,7 @@ def test_email_prompt_joins_name_fragment_before_short_common_domain_email() -> 
 
 
 def test_email_prompt_respects_confirmed_short_common_domain_email_without_fragment() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     prompt = "What's the best email to reach you at?"
     result = engine.redact("my email is ab@yahoo.com", vault, previous_assistant_message=prompt)
@@ -771,7 +842,7 @@ def test_email_prompt_respects_confirmed_short_common_domain_email_without_fragm
 
 
 def test_spaced_email_join_requires_email_prompt_and_digit_fragment() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     prompt = "Just for backup, what's the best email to reach you at?"
     result = engine.redact("Brenda abc 19@yahoo.com.", vault, previous_assistant_message=prompt)
@@ -937,7 +1008,7 @@ def test_typo_name_intro_my_nae_is_is_redacted() -> None:
 
 
 def test_last_name_prompt_allows_full_name_correction_phrase() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     first = engine.redact(
         "yes I need to go to my break but here is my number 306 5961914 my nae is Edwibn",
@@ -957,7 +1028,7 @@ def test_street_suffix_phrase_with_terrace_is_not_redacted() -> None:
 
 
 def test_first_name_prompt_with_existing_contact_accepts_two_token_lowercase_name() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     _ = engine.redact("chiragrealtor25@gmail.com", vault).redacted_text
     redacted = engine.redact(
@@ -1067,7 +1138,7 @@ def test_last_name_prompt_accepts_unicode_apostrophe_last_name() -> None:
 
 
 def test_last_name_prompt_keeps_possessive_suffix_outside_name_token() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     redacted = engine.redact(
         "D’Angelo’s",
@@ -1109,7 +1180,7 @@ def test_last_name_prompt_accepts_two_token_full_name_reply() -> None:
 
 
 def test_and_is_not_captured_as_last_name_then_repeated() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     first_prompt = "What's your first name, and would you prefer I reach out via email or phone?"
     first = engine.redact(
@@ -1165,7 +1236,7 @@ def test_my_name_is_with_prose_tail_redacts_name_only() -> None:
 
 
 def test_last_name_prompt_with_known_first_inside_longer_reply_redacts_ln() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     _ = engine.redact("Jackie", vault, previous_assistant_message="And your first name?").redacted_text
     redacted = engine.redact(

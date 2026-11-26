@@ -33,7 +33,7 @@ itself does not enable combined-contact parsing. The later email-first collectio
 slice must align its durable expectations and test unsolicited combined replies
 after an email-only question. No conversational LLM capture/recovery, model
 choice, new detector, persistence mutation, schema, API field, or external call
-is added here. GLiNER is not enabled.
+is added here.
 
 ## Offline verification
 
@@ -71,7 +71,7 @@ the heuristic engine; it needs no pytest, network, database, or provider access:
 docker exec -i -w /app pii-redactor-dev python - <<'PY'
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
-engine = PIIEngine(use_gliner=False, use_presidio=False)
+engine = PIIEngine()
 for name in ('James', 'Jean-Luc', 'Élodie'):
     result = engine.redact('example@example.com\n' + name, PIIVault(),
                            previous_assistant_message="What's your first name?")

@@ -72,30 +72,6 @@ audit_service = TranscriptAuditService(
     acquire_timeout_seconds=settings.audit_acquire_timeout_seconds,
 )
 
-detector_status = middleware.detector_status
-if settings.require_gliner:
-    if not settings.use_gliner:
-        LOGGER.error("redactor_startup_failure reason=invalid_required_gliner_config")
-        raise RuntimeError(
-            "Invalid detector configuration: PII_REDACTOR_REQUIRE_GLINER=true "
-            "requires PII_REDACTOR_USE_GLINER=true"
-        )
-    if not bool(detector_status.get("gliner_enabled")):
-        detail = str(detector_status.get("gliner_load_error") or "unknown error")
-        LOGGER.error("redactor_startup_failure reason=required_gliner_unavailable")
-        raise RuntimeError(f"GLiNER required but unavailable at startup: {detail}")
-if settings.require_presidio:
-    if not settings.use_presidio:
-        LOGGER.error("redactor_startup_failure reason=invalid_required_presidio_config")
-        raise RuntimeError(
-            "Invalid detector configuration: PII_REDACTOR_REQUIRE_PRESIDIO=true "
-            "requires PII_REDACTOR_USE_PRESIDIO=true"
-        )
-    if not bool(detector_status.get("presidio_enabled")):
-        detail = str(detector_status.get("presidio_load_error") or "unknown error")
-        LOGGER.error("redactor_startup_failure reason=required_presidio_unavailable")
-        raise RuntimeError(f"Presidio required but unavailable at startup: {detail}")
-
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
@@ -105,13 +81,11 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(title="PII Redactor", version="0.1.0", lifespan=_lifespan)
 LOGGER.info(
-    "redactor_startup_success persistence_mode=%s log_level=%s log_format=%s access_logs=%s presidio_enabled=%s gliner_enabled=%s",
+    "redactor_startup_success persistence_mode=%s log_level=%s log_format=%s access_logs=%s",
     persistence_mode,
     logging.getLevelName(LOG_LEVEL),
     settings.log_format,
     settings.access_logs,
-    bool(detector_status.get("presidio_enabled")),
-    bool(detector_status.get("gliner_enabled")),
 )
 
 
@@ -350,9 +324,9 @@ def refresh_allowlist(request: AllowlistRefreshRequest) -> AllowlistRefreshRespo
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    detector_status = middleware.detector_status
+    runtime_status = middleware.runtime_status
     audit_status = audit_service.status
-    persistence_status = str(detector_status.get("persistence_status", "disabled"))
+    persistence_status = str(runtime_status.get("persistence_status", "disabled"))
     service_status = (
         "ok"
         if persistence_status in {"disabled", "healthy"}
@@ -361,91 +335,86 @@ def health() -> HealthResponse:
     return HealthResponse(
         status=service_status,
         active_sessions=middleware.active_sessions,
-        redact_active=int(detector_status.get("redact_active", 0)),
-        rehydrate_active=int(detector_status.get("rehydrate_active", 0)),
-        redact_max_concurrency=int(detector_status.get("redact_max_concurrency", 0)),
-        rehydrate_max_concurrency=int(detector_status.get("rehydrate_max_concurrency", 0)),
-        redact_saturated_count=int(detector_status.get("redact_saturated_count", 0)),
-        rehydrate_saturated_count=int(detector_status.get("rehydrate_saturated_count", 0)),
+        redact_active=int(runtime_status.get("redact_active", 0)),
+        rehydrate_active=int(runtime_status.get("rehydrate_active", 0)),
+        redact_max_concurrency=int(runtime_status.get("redact_max_concurrency", 0)),
+        rehydrate_max_concurrency=int(runtime_status.get("rehydrate_max_concurrency", 0)),
+        redact_saturated_count=int(runtime_status.get("redact_saturated_count", 0)),
+        rehydrate_saturated_count=int(runtime_status.get("rehydrate_saturated_count", 0)),
         audit_active=int(audit_status.get("active", 0)),
         audit_max_concurrency=int(audit_status.get("max_concurrency", 0)),
         audit_saturated_count=int(audit_status.get("saturated_count", 0)),
         audit_timeout_count=int(audit_status.get("timeout_count", 0)),
         commit=os.getenv("REDACTOR_COMMIT", "unknown"),
-        presidio_enabled=bool(detector_status.get("presidio_enabled")),
-        gliner_enabled=bool(detector_status.get("gliner_enabled")),
-        require_gliner=bool(settings.require_gliner),
-        require_presidio=bool(settings.require_presidio),
-        name_detection_mode=str(detector_status.get("name_detection_mode", "heuristic")),
-        gliner_model=str(detector_status.get("gliner_model", "")),
-        persistence_enabled=bool(detector_status.get("persistence_enabled")),
-        persistence_mode=str(detector_status.get("persistence_mode", "none")),
+        name_detection_mode="heuristic",
+        persistence_enabled=bool(runtime_status.get("persistence_enabled")),
+        persistence_mode=str(runtime_status.get("persistence_mode", "none")),
         persistence_status=persistence_status,
-        persistence_state=str(detector_status.get("persistence_state", persistence_status)),
-        persistence_block_on_error=bool(detector_status.get("persistence_block_on_error")),
-        persistence_healthy=bool(detector_status.get("persistence_healthy")),
-        persistence_worker_alive=bool(detector_status.get("persistence_worker_alive", True)),
-        persistence_worker_restart_count=int(detector_status.get("persistence_worker_restart_count", 0)),
+        persistence_state=str(runtime_status.get("persistence_state", persistence_status)),
+        persistence_block_on_error=bool(runtime_status.get("persistence_block_on_error")),
+        persistence_healthy=bool(runtime_status.get("persistence_healthy")),
+        persistence_worker_alive=bool(runtime_status.get("persistence_worker_alive", True)),
+        persistence_worker_restart_count=int(runtime_status.get("persistence_worker_restart_count", 0)),
         persistence_last_worker_restart_at=(
-            str(detector_status.get("persistence_last_worker_restart_at"))
-            if detector_status.get("persistence_last_worker_restart_at")
+            str(runtime_status.get("persistence_last_worker_restart_at"))
+            if runtime_status.get("persistence_last_worker_restart_at")
             else None
         ),
         persistence_last_error_type=(
-            str(detector_status.get("persistence_last_error_type"))
-            if detector_status.get("persistence_last_error_type")
+            str(runtime_status.get("persistence_last_error_type"))
+            if runtime_status.get("persistence_last_error_type")
             else None
         ),
         persistence_last_error_category=(
-            str(detector_status.get("persistence_last_error_category"))
-            if detector_status.get("persistence_last_error_category")
+            str(runtime_status.get("persistence_last_error_category"))
+            if runtime_status.get("persistence_last_error_category")
             else None
         ),
         persistence_last_error_status_code=(
-            int(detector_status.get("persistence_last_error_status_code"))
-            if detector_status.get("persistence_last_error_status_code") is not None
+            int(runtime_status.get("persistence_last_error_status_code"))
+            if runtime_status.get("persistence_last_error_status_code") is not None
             else None
         ),
         persistence_last_error_operation=(
-            str(detector_status.get("persistence_last_error_operation"))
-            if detector_status.get("persistence_last_error_operation")
+            str(runtime_status.get("persistence_last_error_operation"))
+            if runtime_status.get("persistence_last_error_operation")
             else None
         ),
         persistence_last_error_at=(
-            str(detector_status.get("persistence_last_error_at"))
-            if detector_status.get("persistence_last_error_at")
+            str(runtime_status.get("persistence_last_error_at"))
+            if runtime_status.get("persistence_last_error_at")
             else None
         ),
         persistence_last_success_at=(
-            str(detector_status.get("persistence_last_success_at"))
-            if detector_status.get("persistence_last_success_at")
+            str(runtime_status.get("persistence_last_success_at"))
+            if runtime_status.get("persistence_last_success_at")
             else None
         ),
         persistence_unhealthy_since=(
-            str(detector_status.get("persistence_unhealthy_since"))
-            if detector_status.get("persistence_unhealthy_since")
+            str(runtime_status.get("persistence_unhealthy_since"))
+            if runtime_status.get("persistence_unhealthy_since")
             else None
         ),
-        persistence_consecutive_failures=int(detector_status.get("persistence_consecutive_failures", 0)),
-        persistence_recovery_attempts=int(detector_status.get("persistence_recovery_attempts", 0)),
+        persistence_consecutive_failures=int(runtime_status.get("persistence_consecutive_failures", 0)),
+        persistence_recovery_attempts=int(runtime_status.get("persistence_recovery_attempts", 0)),
         persistence_last_recovery_attempt_at=(
-            str(detector_status.get("persistence_last_recovery_attempt_at"))
-            if detector_status.get("persistence_last_recovery_attempt_at")
+            str(runtime_status.get("persistence_last_recovery_attempt_at"))
+            if runtime_status.get("persistence_last_recovery_attempt_at")
             else None
         ),
         persistence_next_recovery_at=(
-            str(detector_status.get("persistence_next_recovery_at"))
-            if detector_status.get("persistence_next_recovery_at")
+            str(runtime_status.get("persistence_next_recovery_at"))
+            if runtime_status.get("persistence_next_recovery_at")
             else None
         ),
         persistence_recovery_cooldown_seconds=int(
-            detector_status.get("persistence_recovery_cooldown_seconds", 0)
+            runtime_status.get("persistence_recovery_cooldown_seconds", 0)
         ),
-        persistence_queue_depth=int(detector_status.get("persistence_queue_depth", 0)),
-        persistence_queue_max=int(detector_status.get("persistence_queue_max", 0)),
-        persistence_blocking_requests=int(detector_status.get("persistence_blocking_requests", 0)),
-        performance_metrics=dict(detector_status.get("performance_metrics", {})),
-        scope_ttl_seconds=int(detector_status.get("scope_ttl_seconds", 0)),
-        max_active_scopes=int(detector_status.get("max_active_scopes", 0)),
-        allowlist_cache_enabled=bool(detector_status.get("allowlist_cache_enabled")),
+        persistence_queue_depth=int(runtime_status.get("persistence_queue_depth", 0)),
+        persistence_queue_max=int(runtime_status.get("persistence_queue_max", 0)),
+        persistence_blocking_requests=int(runtime_status.get("persistence_blocking_requests", 0)),
+        performance_metrics=dict(runtime_status.get("performance_metrics", {})),
+        scope_ttl_seconds=int(runtime_status.get("scope_ttl_seconds", 0)),
+        max_active_scopes=int(runtime_status.get("max_active_scopes", 0)),
+        allowlist_cache_enabled=bool(runtime_status.get("allowlist_cache_enabled")),
     )

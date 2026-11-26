@@ -5,13 +5,12 @@ from pathlib import Path
 
 from src.allowlist_cache import AllowlistSelector, LocalAllowlistCache, extract_allowlist_terms
 from src.middleware import PIIMiddleware
-from src.pii_engine import RedactionResult, RehydrationResult
+from src.pii_engine import PIIEngine, RedactionResult, RehydrationResult
 from src.types import ScopeContext
 
 
 class _FakeEngine:
     def __init__(self) -> None:
-        self.runtime_info = {}
         self.last_non_name_allowlist: list[str] | None = None
 
     def redact(
@@ -94,3 +93,22 @@ def test_middleware_merges_cached_allowlist_with_request_allowlist(tmp_path) -> 
     assert engine.last_non_name_allowlist is not None
     assert "Windsor" in engine.last_non_name_allowlist or "windsor" in engine.last_non_name_allowlist
     assert "Shadow Hills" in engine.last_non_name_allowlist
+
+
+def test_web_chat_preserves_region_coverage_with_or_without_the_term_in_scoped_cache(tmp_path) -> None:
+    cache = LocalAllowlistCache(str(tmp_path))
+    cache.refresh(client_id="c1", assistant_id="a1", terms=["New Jersey", "Cypress II"])
+    cache.refresh(client_id="c1", assistant_id="a2", terms=["Hampton III"])
+    middleware = PIIMiddleware(engine=PIIEngine(), allowlist_cache=cache)
+    for assistant_id in ("a1", "a2"):
+        scope = ScopeContext(
+            thread_id=f"thread_{assistant_id}",
+            session_id="s1",
+            visitor_id="v1",
+            client_id="c1",
+            assistant_id=assistant_id,
+        )
+        result = middleware.process_inbound(scope, "\nNew Jersey Beyond", fail_closed=False)
+
+        assert result.redacted_text == "\nNew Jersey Beyond"
+        assert result.replacements == {}

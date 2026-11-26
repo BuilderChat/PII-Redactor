@@ -75,7 +75,7 @@ docker exec -i -w /app pii-redactor-dev python - <<'PY'
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
 from src.transcript_replay import TranscriptTurn, replay_transcript
-engine = PIIEngine(use_presidio=False, use_gliner=False)
+engine = PIIEngine()
 prompt = 'Would you like our consultant to reach out? Text or email is fine.'
 answer = 'sure have her text me about new homes there. 202-555-0143'
 expected = 'sure have her text me about new homes there. <ph_1>'

@@ -64,7 +64,7 @@ def parse_args() -> argparse.Namespace:
         "--engine-tag",
         type=str,
         default="",
-        help="Optional suffix added to output filename before extension, e.g. 'heuristic' or 'gliner'.",
+        help="Optional suffix added to output filename before extension, e.g. 'review'.",
     )
     parser.add_argument(
         "--community-tree",

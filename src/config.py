@@ -8,7 +8,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-ENTITY_KEYS = ("fn", "mn1", "mn2", "ln", "em", "ph")
+ENTITY_KEYS = ("fn", "mn1", "mn2", "ln", "em", "ph", "pn")
 NAME_ENTITY_KEYS = ("fn", "mn1", "mn2", "ln")
 AUDIT_MAX_TURNS_HARD_LIMIT = 200
 AUDIT_MAX_CHARACTERS_HARD_LIMIT = 100_000
@@ -26,15 +26,6 @@ class Settings:
     log_level: str
     log_format: str
     access_logs: bool
-    use_presidio: bool
-    presidio_minimal_recognizers: bool
-    require_presidio: bool
-    use_gliner: bool
-    gliner_allow_remote_download: bool
-    require_gliner: bool
-    gliner_model: str
-    gliner_threshold: float
-    gliner_labels: tuple[str, ...]
     non_name_terms: tuple[str, ...]
     non_name_terms_json_path: str
     vault_ttl_seconds: int
@@ -122,18 +113,6 @@ def get_settings() -> Settings:
         log_level=os.getenv("PII_REDACTOR_LOG_LEVEL") or os.getenv("LOG_LEVEL") or "INFO",
         log_format=(os.getenv("PII_REDACTOR_LOG_FORMAT") or os.getenv("LOG_FORMAT") or "text").strip().lower(),
         access_logs=_env_bool("PII_REDACTOR_ACCESS_LOGS", False),
-        use_presidio=_env_bool("PII_REDACTOR_USE_PRESIDIO", False),
-        presidio_minimal_recognizers=_env_bool("PII_REDACTOR_PRESIDIO_MINIMAL_RECOGNIZERS", True),
-        require_presidio=_env_bool("PII_REDACTOR_REQUIRE_PRESIDIO", False),
-        use_gliner=_env_bool("PII_REDACTOR_USE_GLINER", False),
-        gliner_allow_remote_download=_env_bool("PII_REDACTOR_GLINER_ALLOW_REMOTE_DOWNLOAD", False),
-        require_gliner=_env_bool("PII_REDACTOR_REQUIRE_GLINER", False),
-        gliner_model=os.getenv("PII_REDACTOR_GLINER_MODEL", "urchade/gliner_multi_pii-v1"),
-        gliner_threshold=_env_float("PII_REDACTOR_GLINER_THRESHOLD", 0.75),
-        gliner_labels=_env_csv(
-            "PII_REDACTOR_GLINER_LABELS",
-            ("name", "first name", "last name", "full name"),
-        ),
         non_name_terms=_env_csv("PII_REDACTOR_NON_NAME_TERMS", ()),
         non_name_terms_json_path=os.getenv("PII_REDACTOR_NON_NAME_TERMS_JSON_PATH", "").strip(),
         vault_ttl_seconds=max(60, _env_int("PII_REDACTOR_VAULT_TTL_SECONDS", 3600)),

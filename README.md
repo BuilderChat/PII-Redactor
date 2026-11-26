@@ -7,20 +7,20 @@ This service redacts PII before text reaches an LLM, then rehydrates placeholder
 ## V1 Scope
 
 - Mandatory entities: names, email, phone
-- Token format: `<fn_#>`, `<mn1_#>`, `<mn2_#>`, `<ln_#>`, `<em_#>`, `<ph_#>`
+- Token format: `<fn_#>`, `<mn1_#>`, `<mn2_#>`, `<ln_#>`, `<em_#>`, `<ph_#>`, `<pn_#>`
 - Isolation key: `thread_id + session_id + visitor_id + client_id + assistant_id`
 - API surface: REST only (`/redact`, `/rehydrate`, `/session/end`, `/allowlist/refresh`, `/audit/transcript`, `/health`)
 - Security: API key (raw or SHA-256 hash verification)
-- Detection backend: tuned deterministic heuristics by default on the `slm` branch
+- Detection backend: built-in deterministic rules
 - Default failure policy: fail-closed (per-request override available)
-- SLM defaults:
-  - `PII_REDACTOR_USE_GLINER=false`
-  - `PII_REDACTOR_USE_PRESIDIO=false`
-  - `PII_REDACTOR_REQUIRE_GLINER=false`
-  - `PII_REDACTOR_REQUIRE_PRESIDIO=false`
+
+Presidio and GLiNER have been retired. Old detector environment variables are
+ignored, and the detector-specific fields have been removed from `/health`.
 
 ## Token Policy
 
+- `<pn_#>` protects third-party name components in explicit relationship
+  clauses. Clients must exclude these tokens from visitor contact fields.
 - Tokens are scoped per isolated chat context.
 - Numeric suffixes increment per entity as new distinct values are seen in scope (`<fn_1>`, `<fn_2>`, ...).
 - Existing tokens are not overwritten by later distinct values.
@@ -41,29 +41,11 @@ Notes:
 
 - Start the server from repo root so `.env` is auto-loaded.
 - If your runtime already injects environment variables, set `PII_REDACTOR_LOAD_DOTENV=false`.
-- `requirements.txt` is intentionally slim on the `slm` branch. Use `requirements-full.txt` only for GLiNER/Presidio experiments.
+- `requirements.txt` contains the runtime dependencies used by the Docker image.
 
-## SLM Image
+## Docker image
 
-The `slm` branch is the small-image line. It excludes GLiNER, Presidio, spaCy, and their model/runtime dependencies from `requirements.txt`; the Docker image defaults to heuristic-only redaction.
-
-Build normally:
-
-```bash
-docker build -t pii-redactor:slm .
-```
-
-Verify the running image through `/health`:
-
-```json
-{
-  "presidio_enabled": false,
-  "gliner_enabled": false,
-  "name_detection_mode": "heuristic"
-}
-```
-
-Rollback path: deploy the previous full-detector branch/image, or install from `requirements-full.txt` and explicitly set `PII_REDACTOR_USE_GLINER=true` / `PII_REDACTOR_USE_PRESIDIO=true`.
+Build and smoke-test the rules-only image using the [build guide](docs/BUILD_IMAGE_GUIDE.md). The `/health` response reports `name_detection_mode=heuristic` and exposes concurrency, audit, and persistence diagnostics.
 
 ## Example
 
@@ -325,9 +307,10 @@ Multi-instance mode (recommended for scale):
 - `previous_assistant_message` (optional): improves one-word name handling by only treating single-word replies as names when prior assistant text asked for a name.
 - `pending_name_fields` (optional): preserves unresolved first/last-name intent across one-at-a-time contact prompts; only canonical field identifiers are accepted.
 - `non_name_allowlist` (optional): per-request city/community/domain terms that should not be treated as person names.
-- Environment defaults:
-  - `PII_REDACTOR_NON_NAME_TERMS` (CSV)
-  - `PII_REDACTOR_NON_NAME_TERMS_JSON_PATH` (JSON tree path; keys/values are flattened into non-name terms)
+- Service-wide non-name terms feed the shared engine for every client and assistant. Redactor combines them with request terms and the scoped cache.
+  - `PII_REDACTOR_NON_NAME_TERMS` accepts CSV.
+  - `PII_REDACTOR_NON_NAME_TERMS_JSON_PATH` reads keys and values from a JSON tree.
+- The shared name parser treats lowercase `too` after a name as an adverb in short name replies and introductions. `Too` can still be a surname.
 
 ## Supabase Persistence Guidance
 
@@ -410,9 +393,4 @@ PII_REDACTOR_SUPABASE_REQUEST_TIMEOUT_SECONDS=15
 ## Notes
 
 - `PII-redactor-plan.v2.md` is preserved as the planning reference.
-- Runtime health endpoint includes detector status and persistence diagnostics so you can verify detector load and persistence recovery state.
-- On the `slm` branch, Presidio/GLiNER are not installed by default and the engine starts directly in heuristic mode.
-- If you install `requirements-full.txt`, `PII_REDACTOR_REQUIRE_GLINER=true` or `PII_REDACTOR_REQUIRE_PRESIDIO=true` still makes startup fail if the required detector is unavailable.
-- For full-detector strict air-gap mode, keep:
-  - `PII_REDACTOR_GLINER_ALLOW_REMOTE_DOWNLOAD=false`
-  - `PII_REDACTOR_PRESIDIO_MINIMAL_RECOGNIZERS=true`
+- Runtime health reports the rules-based detection mode and persistence recovery state.

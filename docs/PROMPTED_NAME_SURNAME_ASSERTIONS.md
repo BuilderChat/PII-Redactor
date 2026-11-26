@@ -79,7 +79,7 @@ docker exec -i -w /app pii-redactor-dev python - <<'PY'
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
 from src.transcript_replay import TranscriptTurn, replay_transcript
-engine = PIIEngine(use_presidio=False, use_gliner=False)
+engine = PIIEngine()
 for prompt in ("Got it! What's your first name?", "What's your last name?"):
     for prefix in ('', 'First name is '):
         text = prefix + 'Victor and last name is Doyon'

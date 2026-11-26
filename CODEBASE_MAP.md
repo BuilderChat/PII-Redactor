@@ -36,6 +36,90 @@ label. Live redaction and transcript replay share this behavior without an API o
 CentralApp change. See `docs/BUSINESS_REPLY_CONTEXT.md` for limits, regression
 coverage, and DEV acceptance steps; this does not establish server deployment.
 
+Name parsing update (2026-11-25 source): explicit first-name, surname, and
+full-name questions in Portuguese, French, Spanish, German, Italian, and Dutch
+reuse the prompted reply parser. Canonical pending name fields can supply the
+type for a standalone reply. Localized refusals and exact scoped allowlist
+replies stay visible. The English parser also handles three bounded reply
+continuations and standalone introductions in the form `Hi, Avery here`.
+A bare possible surname correction following the matching name confirmation
+and optional phone prompt uses a new surname token for an unrelated value,
+so the original binding remains available. Live redaction and transcript
+replay share these rules.
+
+Bound name replies: after an explicit name prompt, a short answer can supply
+the requested component alongside the other component already in the same
+vault. After a surname or phone prompt, a short apology and correction with a
+bound surname can supply an additional surname component. The existing binding
+keeps its original value. A delayed standalone surname after a phone prompt can
+use an existing pending surname field. The phone prompt alone adds no evidence.
+
+Community manager contact offers can supply context for a corroborated
+three-part name when the job title is the only location cue. The existing
+name parser still validates the reply. Location and plan questions, scoped
+non-name matches, and plan codes retain their existing protections.
+
+A standalone multi-word region followed by `Beyond` or `and Beyond` stays
+visible without a scoped allowlist. Direct name prompts and explicit
+self-identification still use the name parser.
+
+Name suffixes (2026-11-26 source): the two-person reply parser includes a
+recognized suffix in the surname token. A scoped non-name entry such as a
+registered floor plan stays visible when the whole label matches or its base
+has a single typo with the suffix intact. In a coordinated reply to a first-name
+prompt, the parser can preserve that label and still redact a corroborated name.
+
+Contact-signature update (2026-11-26 source): after a phone prompt the Redactor
+supports bounded phone-label, ellipsis, and text-preference signatures. A
+mailing line followed by a phone, a closing sign-off with an email, or a
+professional affiliation followed by a property question can also supply a
+name boundary. These rules require corroborating name evidence and honor
+scoped non-name terms. Their contact anchors accept a raw contact value or
+an existing token bound in the same vault. Mailing lines supply context
+only, and the detector preserves the address and affiliation text.
+
+Prompted name reply update (2026-11-25 source): the Redactor handles a surname
+introduced after a thank-you, a corroborated first name followed by thanks,
+and a two-part name followed by a bounded lot-inventory request. A first
+name before a spaced email uses the email span already accepted by the
+contact detector. These rules preserve the follow-up text and existing
+scoped non-name terms.
+
+Email detection update (2026-11-25 source): after an assistant email request
+or acknowledgement, the Redactor accepts a bounded email reply with
+horizontal whitespace after `@`. It masks the full submitted span and
+removes only the gap from the stored email value. A domain typo keeps its
+original spelling. The existing email detector still handles compact
+addresses and the separate prompted local-part recovery rules.
+
+Third-party name detection update (2026-11-25 source): bounded clauses naming
+an appraiser's clients, former owners, a buyer, or a visitor's realtor use
+`<pn_#>` tokens. Third-person name questions and registration requests can
+disambiguate a bounded reply. A coordinated pair uses one token for each
+written component, including a shared surname written once. In mixed-role
+messages, a separate brokerage signature may supply the chatting realtor's
+`<fn_#>` and `<ln_#>`. Known place and business terms remain visible. The
+third-party bindings are available to rehydration and transcript audit.
+
+Signature detection update (2026-11-25 source): the packaged
+`name_gazetteer.json` corroborates a two-part name in a bounded brokerage
+sign-off, a phone reply following a phone prompt, or an email followed by a
+name and a personal clause. The email shape requires a preceding email
+prompt or a matching email local part. A match in either name list can
+corroborate the pair. An exact city, community, or business match in the
+client and assistant allowlist excludes the pair from this rule. Explicit
+introductions use their existing detection path. The gazetteer is loaded
+locally and cached per process. Live redaction and transcript audit use the
+same rules and scoped allowlist.
+
+Phone detection update (2026-11-25 source): standalone three-three-four replies
+with an en dash are recognized after a phone prompt. The international rule
+recognizes a Brazilian `+55` mobile number in the grouped `+55 AA 9NNNN-NNNN`
+form next to a WhatsApp label. It tokenizes the entire number, including the
+country code, and recognizes exact repeats within the same vault. Both rules
+apply to live redaction and transcript replay. The general phone pattern keeps
+its existing behavior.
+
 Name parsing update (2026-11-18 source): prompted first-name/surname assertions
 accept a whitespace-only connector, e.g. `Avery last name is shareef`. The older
 name-before-label parser defers when the label continues with `is`, preventing
@@ -124,11 +208,10 @@ PII-Redactor is a middleware-first FastAPI service that redacts sensitive user-p
 Confirmed current scope from repo docs and code:
 
 - Mandatory entity families: names, email, phone.
-- Token format: `<fn_#>`, `<mn1_#>`, `<mn2_#>`, `<ln_#>`, `<em_#>`, `<ph_#>`.
+- Token format: `<fn_#>`, `<mn1_#>`, `<mn2_#>`, `<ln_#>`, `<em_#>`, `<ph_#>`, `<pn_#>`.
 - Isolation key: `thread_id + session_id + visitor_id + client_id + assistant_id`.
 - API surface: REST only.
-- Default detection mode: tuned deterministic heuristics.
-- Optional detector branches: GLiNER and Presidio remain configurable but disabled by default in the slim runtime.
+- Detection mode: built-in deterministic rules.
 - Default failure policy: fail closed, with per-request `failure_mode` override.
 
 ## Runtime Entry Point
@@ -205,15 +288,14 @@ Confirmed from `src/server.py`:
 - `src/config.py`
   - Environment-backed settings loader.
   - Loads `.env` from repo root by default outside pytest unless `PII_REDACTOR_LOAD_DOTENV=false`.
-  - Owns API key, failure policy, detector toggles, concurrency limits, persistence settings, Supabase settings, logging settings, vault limits, and allowlist cache settings.
+  - Owns API key, failure policy, concurrency limits, persistence settings, Supabase settings, logging settings, vault limits, and allowlist cache settings.
 
 - `src/middleware.py`
   - Central request orchestration.
   - Owns inbound redaction, outbound rehydration, vault lifecycle, active scope cache, endpoint concurrency limits, persistence queueing, persistence degraded policy, fail-open/fail-closed behavior, recovery cooldowns, and runtime health counters.
 
 - `src/pii_engine.py`
-  - Detection, redaction, token assignment support, rehydration support, placeholder repair, deterministic name/email/phone heuristics, and optional GLiNER/Presidio integration paths.
-  - Current slim defaults disable GLiNER and Presidio.
+  - Detection, redaction, token assignment support, rehydration support, placeholder repair, deterministic name/email/phone heuristics.
 
 - `src/pii_vault.py`
   - Scoped token/value storage and snapshot serialization.
@@ -258,14 +340,6 @@ Confirmed from `src/config.py` and README:
   - `PII_REDACTOR_FAIL_CLOSED_DEFAULT` defaults true.
   - Request-level `failure_mode` can choose `closed` or `open`.
   - `PII_REDACTOR_ALLOW_RAW_REPLACEMENTS` defaults false.
-
-- Detector controls:
-  - `PII_REDACTOR_USE_PRESIDIO` defaults false.
-  - `PII_REDACTOR_REQUIRE_PRESIDIO` defaults false.
-  - `PII_REDACTOR_USE_GLINER` defaults false.
-  - `PII_REDACTOR_REQUIRE_GLINER` defaults false.
-  - `PII_REDACTOR_GLINER_ALLOW_REMOTE_DOWNLOAD` defaults false.
-  - `PII_REDACTOR_GLINER_MODEL` defaults `urchade/gliner_multi_pii-v1`.
 
 - Scope/vault limits:
   - `PII_REDACTOR_VAULT_TTL_SECONDS` defaults `3600`.
@@ -353,15 +427,11 @@ Confirmed from repo:
   - Base image: `python:3.11-slim-bookworm`.
   - Installs `curl`.
   - Installs `requirements.txt`.
-  - Copies only `src` into `/app/src`.
+  - Copies `src` into `/app/src` and the name gazetteer into `/app`.
   - Exposes `8081`.
 
 - `requirements.txt`
-  - Slim runtime dependency set.
-  - Excludes GLiNER, Presidio, spaCy, and model/runtime dependencies.
-
-- `requirements-full.txt`
-  - Optional full detector dependency set for GLiNER/Presidio experiments or rollback comparisons.
+  - Runtime dependency set.
 
 - `requirements-dev.txt`
   - Local development/test dependency set.

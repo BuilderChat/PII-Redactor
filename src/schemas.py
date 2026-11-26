@@ -134,7 +134,7 @@ class AuditTranscriptRequest(BaseModel):
 
 class AuditReplacementEvidence(BaseModel):
     token: str
-    entity: Literal["fn", "mn1", "mn2", "ln", "em", "ph"]
+    entity: Literal["fn", "mn1", "mn2", "ln", "em", "ph", "pn"]
     value: str
 
 
@@ -184,12 +184,7 @@ class HealthResponse(BaseModel):
     audit_max_concurrency: int = 0
     audit_saturated_count: int = 0
     audit_timeout_count: int = 0
-    presidio_enabled: bool
-    gliner_enabled: bool
-    require_gliner: bool
-    require_presidio: bool
     name_detection_mode: str
-    gliner_model: str
     persistence_enabled: bool
     persistence_mode: str
     persistence_status: str

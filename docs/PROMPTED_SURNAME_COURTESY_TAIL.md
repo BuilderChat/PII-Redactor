@@ -57,7 +57,7 @@ docker exec -i -w /app pii-redactor-dev python - <<'PY'
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
 from src.transcript_replay import TranscriptTurn, replay_transcript
-engine = PIIEngine(use_presidio=False, use_gliner=False)
+engine = PIIEngine()
 prompt = "For just-in-case follow-up, what's your last name?"
 answer = 'doyon. with thanks, This is my 6th request'
 expected = '<ln_1>. with thanks, This is my 6th request'

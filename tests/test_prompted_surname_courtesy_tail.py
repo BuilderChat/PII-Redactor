@@ -18,7 +18,7 @@ PROMPT = "For just-in-case follow-up, what's your last name?"
     "? With thanks, I have asked before.",
 ])
 def test_prompted_surname_stops_before_courtesy_and_prose(surname, tail):
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         surname + tail, PIIVault(), previous_assistant_message=PROMPT,
     )
     assert result.redacted_text == "<ln_1>" + tail
@@ -39,7 +39,7 @@ def test_prompted_surname_stops_before_courtesy_and_prose(surname, tail):
     "doyon. thanksgiving is next month",
 ])
 def test_courtesy_tail_does_not_broaden_arbitrary_reply_capture(text):
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         text, PIIVault(), previous_assistant_message=PROMPT,
     )
     assert result.redacted_text == text
@@ -49,7 +49,7 @@ def test_courtesy_tail_does_not_broaden_arbitrary_reply_capture(text):
 @pytest.mark.parametrize("prompt", [None, "What's your role there?", "What's your company name?"])
 def test_courtesy_rule_requires_last_name_context(prompt):
     text = "doyon. with thanks, This is my 6th request"
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         text, PIIVault(), previous_assistant_message=prompt,
     )
     assert result.redacted_text == text
@@ -57,14 +57,14 @@ def test_courtesy_rule_requires_last_name_context(prompt):
 
 def test_courtesy_rule_preserves_runtime_allowlist():
     text = "windsor. with thanks, This is my 6th request"
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         text, PIIVault(), previous_assistant_message=PROMPT, non_name_allowlist=["windsor"],
     )
     assert result.redacted_text == text
 
 
 def test_courtesy_tail_preserves_contact_detection_and_known_first():
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
     vault.register("fn", "Avery")
     result = engine.redact(
@@ -83,7 +83,7 @@ def test_transcript_audit_replay_protects_surname_after_contact_and_first_name()
         TranscriptTurn("user", "Avery"),
         TranscriptTurn("assistant", PROMPT),
         TranscriptTurn("user", "doyon. with thanks, This is my 6th request"),
-    ], engine=PIIEngine(use_presidio=False, use_gliner=False))
+    ], engine=PIIEngine())
     assert result.user_turns[-1].redacted_text == "<ln_1>. with thanks, This is my 6th request"
     assert result.user_turns[-1].replacements == {"<ln_1>": "doyon"}
     assert result.token_to_value == {

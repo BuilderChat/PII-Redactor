@@ -114,13 +114,6 @@ class _AuthFailureStore:
 
 
 class _FakeEngine:
-    runtime_info = {
-        "presidio_enabled": False,
-        "gliner_enabled": False,
-        "name_detection_mode": "test",
-        "gliner_model": "",
-    }
-
     def redact(self, raw_user_message, vault, **_kwargs) -> RedactionResult:
         del vault
         return RedactionResult(
@@ -171,7 +164,7 @@ def _wait_for(predicate, *, timeout: float = 3.0) -> bool:
     return predicate()
 
 
-def test_detector_status_reports_active_redact_request() -> None:
+def test_runtime_status_reports_active_redact_request() -> None:
     engine = _BlockingEngine()
     middleware = PIIMiddleware(engine=engine)
     errors: list[BaseException] = []
@@ -186,7 +179,7 @@ def test_detector_status_reports_active_redact_request() -> None:
     thread.start()
     assert engine.started.wait(timeout=1.0)
 
-    status = middleware.detector_status
+    status = middleware.runtime_status
     assert status["redact_active"] == 1
     assert status["rehydrate_active"] == 0
     assert status["redact_saturated_count"] == 0
@@ -197,7 +190,7 @@ def test_detector_status_reports_active_redact_request() -> None:
     thread.join(timeout=2.0)
     assert not thread.is_alive()
     assert errors == []
-    assert middleware.detector_status["redact_active"] == 0
+    assert middleware.runtime_status["redact_active"] == 0
 
 
 def test_redact_concurrency_saturation_fails_fast_and_releases_active_counter() -> None:
@@ -218,7 +211,7 @@ def test_redact_concurrency_saturation_fails_fast_and_releases_active_counter() 
     thread = Thread(target=_run)
     thread.start()
     assert engine.started.wait(timeout=1.0)
-    assert middleware.detector_status["redact_active"] == 1
+    assert middleware.runtime_status["redact_active"] == 1
 
     try:
         middleware.process_inbound(_scope("redact_limit_rejected"), "My name is Bob Stone")
@@ -227,7 +220,7 @@ def test_redact_concurrency_saturation_fails_fast_and_releases_active_counter() 
     else:
         raise AssertionError("Expected second redact request to saturate")
 
-    saturated_status = middleware.detector_status
+    saturated_status = middleware.runtime_status
     assert saturated_status["redact_active"] == 1
     assert saturated_status["redact_saturated_count"] == 1
     assert saturated_status["redact_max_concurrency"] == 1
@@ -236,7 +229,7 @@ def test_redact_concurrency_saturation_fails_fast_and_releases_active_counter() 
     thread.join(timeout=2.0)
     assert not thread.is_alive()
     assert errors == []
-    assert middleware.detector_status["redact_active"] == 0
+    assert middleware.runtime_status["redact_active"] == 0
 
 
 def test_rehydrate_concurrency_saturation_fails_fast_and_releases_active_counter() -> None:
@@ -259,7 +252,7 @@ def test_rehydrate_concurrency_saturation_fails_fast_and_releases_active_counter
     thread = Thread(target=_run)
     thread.start()
     assert engine.started.wait(timeout=1.0)
-    assert middleware.detector_status["rehydrate_active"] == 1
+    assert middleware.runtime_status["rehydrate_active"] == 1
 
     try:
         middleware.process_outbound(scope, "Hello <fn_1>")
@@ -268,7 +261,7 @@ def test_rehydrate_concurrency_saturation_fails_fast_and_releases_active_counter
     else:
         raise AssertionError("Expected second rehydrate request to saturate")
 
-    saturated_status = middleware.detector_status
+    saturated_status = middleware.runtime_status
     assert saturated_status["rehydrate_active"] == 1
     assert saturated_status["rehydrate_saturated_count"] == 1
     assert saturated_status["rehydrate_max_concurrency"] == 1
@@ -277,7 +270,7 @@ def test_rehydrate_concurrency_saturation_fails_fast_and_releases_active_counter
     thread.join(timeout=2.0)
     assert not thread.is_alive()
     assert errors == []
-    assert middleware.detector_status["rehydrate_active"] == 0
+    assert middleware.runtime_status["rehydrate_active"] == 0
 
 
 def test_rehydrate_missing_scope_fail_open_returns_passthrough() -> None:
@@ -339,18 +332,18 @@ def test_persistence_writer_recovers_without_restart() -> None:
 
     first = middleware.process_inbound(scope, "My name is Alice Jones", fail_closed=True)
     assert first.redacted_text != "My name is Alice Jones"
-    assert _wait_for(lambda: middleware.detector_status["persistence_healthy"] is False)
+    assert _wait_for(lambda: middleware.runtime_status["persistence_healthy"] is False)
 
     time.sleep(1.05)
     second = middleware.process_inbound(scope, "My email is alice@example.com", fail_closed=True)
 
     assert second.redacted_text != "My email is alice@example.com"
-    assert middleware.detector_status["persistence_healthy"] is True
-    assert middleware.detector_status["persistence_recovery_attempts"] == 1
-    assert middleware.detector_status["persistence_last_error_type"] == "TimeoutError"
-    assert middleware.detector_status["persistence_last_error_category"] == "transient"
-    assert middleware.detector_status["persistence_last_error_operation"] == "save"
-    metrics = middleware.detector_status["performance_metrics"]
+    assert middleware.runtime_status["persistence_healthy"] is True
+    assert middleware.runtime_status["persistence_recovery_attempts"] == 1
+    assert middleware.runtime_status["persistence_last_error_type"] == "TimeoutError"
+    assert middleware.runtime_status["persistence_last_error_category"] == "transient"
+    assert middleware.runtime_status["persistence_last_error_operation"] == "save"
+    metrics = middleware.runtime_status["performance_metrics"]
     assert metrics["redact_total_count"] >= 2
     assert metrics["redact_detector_count"] >= 2
     assert metrics["persistence_load_count"] >= 1
@@ -371,9 +364,9 @@ def test_transient_save_degraded_allows_existing_in_memory_redact_scope() -> Non
 
     first = middleware.process_inbound(scope, "My name is Alice Jones", fail_closed=True)
     assert first.redacted_text == "redacted:My name is Alice Jones"
-    assert _wait_for(lambda: middleware.detector_status["persistence_healthy"] is False)
+    assert _wait_for(lambda: middleware.runtime_status["persistence_healthy"] is False)
 
-    degraded = middleware.detector_status
+    degraded = middleware.runtime_status
     assert degraded["persistence_status"] == "degraded_nonblocking"
     assert degraded["persistence_state"] == "degraded_nonblocking"
     assert degraded["persistence_last_error_category"] == "transient"
@@ -381,7 +374,7 @@ def test_transient_save_degraded_allows_existing_in_memory_redact_scope() -> Non
 
     second = middleware.process_inbound(scope, "My email is alice@example.com", fail_closed=True)
     assert second.redacted_text == "redacted:My email is alice@example.com"
-    assert middleware.detector_status["persistence_blocking_requests"] == 0
+    assert middleware.runtime_status["persistence_blocking_requests"] == 0
     assert _wait_for(lambda: store.save_calls >= 2)
 
 
@@ -395,7 +388,7 @@ def test_transient_save_degraded_blocks_new_scope_that_would_need_load() -> None
     )
 
     middleware.process_inbound(_scope("save_degraded_existing"), "My name is Alice Jones", fail_closed=True)
-    assert _wait_for(lambda: middleware.detector_status["persistence_healthy"] is False)
+    assert _wait_for(lambda: middleware.runtime_status["persistence_healthy"] is False)
 
     try:
         middleware.process_inbound(_scope("save_degraded_new"), "My name is Bob Stone", fail_closed=True)
@@ -404,7 +397,7 @@ def test_transient_save_degraded_blocks_new_scope_that_would_need_load() -> None
     else:
         raise AssertionError("Expected degraded persistence to block a new fail-closed scope")
 
-    assert middleware.detector_status["persistence_blocking_requests"] == 1
+    assert middleware.runtime_status["persistence_blocking_requests"] == 1
 
 
 def test_transient_save_degraded_allows_existing_in_memory_rehydrate_scope() -> None:
@@ -418,12 +411,12 @@ def test_transient_save_degraded_allows_existing_in_memory_rehydrate_scope() -> 
     )
 
     middleware.process_inbound(scope, "My name is Alice Jones", fail_closed=True)
-    assert _wait_for(lambda: middleware.detector_status["persistence_healthy"] is False)
+    assert _wait_for(lambda: middleware.runtime_status["persistence_healthy"] is False)
 
     result = middleware.process_outbound(scope, "Hello <fn_1>", fail_closed=True)
 
     assert result.clean_text == "clean:Hello <fn_1>"
-    assert middleware.detector_status["persistence_blocking_requests"] == 0
+    assert middleware.runtime_status["persistence_blocking_requests"] == 0
 
 
 def test_persistence_save_queue_full_fails_closed() -> None:
@@ -447,7 +440,7 @@ def test_persistence_save_queue_full_fails_closed() -> None:
     else:
         raise AssertionError("Expected queue-full save to fail closed")
 
-    metrics = middleware.detector_status["performance_metrics"]
+    metrics = middleware.runtime_status["performance_metrics"]
     assert metrics["persistence_enqueue_full_count"] == 1
 
 
@@ -478,9 +471,9 @@ def test_persistence_auth_failure_reports_unavailable_state() -> None:
     )
 
     middleware.process_inbound(scope, "My name is Alice Jones", fail_closed=True)
-    assert _wait_for(lambda: middleware.detector_status["persistence_healthy"] is False)
+    assert _wait_for(lambda: middleware.runtime_status["persistence_healthy"] is False)
 
-    status = middleware.detector_status
+    status = middleware.runtime_status
     assert status["persistence_status"] == "blocking"
     assert status["persistence_state"] == "unavailable"
     assert status["persistence_last_error_category"] == "auth"
@@ -495,7 +488,7 @@ def test_persistence_auth_failure_reports_unavailable_state() -> None:
     else:
         raise AssertionError("Expected unhealthy persistence to block the next fail-closed request")
 
-    blocked_status = middleware.detector_status
+    blocked_status = middleware.runtime_status
     assert blocked_status["persistence_blocking_requests"] == 1
     assert blocked_status["persistence_queue_max"] >= 1
 
@@ -518,7 +511,7 @@ def test_persistence_worker_restarts_when_thread_is_dead() -> None:
         {"is_alive": lambda self: False},
     )()
 
-    status = middleware.detector_status
+    status = middleware.runtime_status
 
     assert status["persistence_worker_alive"] is True
     assert status["persistence_worker_restart_count"] == 1

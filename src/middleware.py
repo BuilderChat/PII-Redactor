@@ -604,7 +604,7 @@ class PIIMiddleware:
             return len(self._vaults)
 
     @property
-    def detector_status(self) -> dict[str, object]:
+    def runtime_status(self) -> dict[str, object]:
         if self._writer is not None:
             self._writer.ensure_worker_running()
         writer_status = self._writer.status_snapshot() if self._writer is not None else None
@@ -624,75 +624,71 @@ class PIIMiddleware:
             persistence_status = writer_status.state
             persistence_state = writer_status.state
         request_status = self._request_state.snapshot()
-        status = dict(self.engine.runtime_info)
-        status.update(
-            {
-                "redact_active": request_status["redact_active"],
-                "rehydrate_active": request_status["rehydrate_active"],
-                "redact_max_concurrency": self._endpoint_limiters["redact"].max_concurrency,
-                "rehydrate_max_concurrency": self._endpoint_limiters["rehydrate"].max_concurrency,
-                "redact_saturated_count": request_status["redact_saturated_count"],
-                "rehydrate_saturated_count": request_status["rehydrate_saturated_count"],
-                "persistence_enabled": self._store is not None,
-                "persistence_mode": self._persistence_mode,
-                "persistence_status": persistence_status,
-                "persistence_state": persistence_state,
-                "persistence_block_on_error": self._persistence_block_on_error,
-                "persistence_healthy": writer_status.healthy if writer_status is not None else True,
-                "persistence_worker_alive": writer_status.worker_alive if writer_status is not None else True,
-                "persistence_worker_restart_count": (
-                    writer_status.worker_restart_count if writer_status is not None else 0
-                ),
-                "persistence_last_worker_restart_at": (
-                    _epoch_to_iso8601(writer_status.last_worker_restart_at_epoch)
-                    if writer_status is not None
-                    else None
-                ),
-                "persistence_last_error": writer_status.last_error if writer_status is not None else "",
-                "persistence_last_error_type": writer_status.last_error_type if writer_status is not None else "",
-                "persistence_last_error_category": (
-                    writer_status.last_error_category if writer_status is not None else ""
-                ),
-                "persistence_last_error_status_code": (
-                    writer_status.last_error_status_code if writer_status is not None else None
-                ),
-                "persistence_last_error_operation": (
-                    writer_status.last_error_operation if writer_status is not None else ""
-                ),
-                "persistence_last_error_at": (
-                    _epoch_to_iso8601(writer_status.last_error_at_epoch) if writer_status is not None else None
-                ),
-                "persistence_last_success_at": (
-                    _epoch_to_iso8601(writer_status.last_success_at_epoch) if writer_status is not None else None
-                ),
-                "persistence_unhealthy_since": (
-                    _epoch_to_iso8601(writer_status.unhealthy_since_epoch) if writer_status is not None else None
-                ),
-                "persistence_consecutive_failures": (
-                    writer_status.consecutive_failures if writer_status is not None else 0
-                ),
-                "persistence_recovery_attempts": writer_status.recovery_attempts if writer_status is not None else 0,
-                "persistence_last_recovery_attempt_at": (
-                    _epoch_to_iso8601(writer_status.last_recovery_attempt_at_epoch) if writer_status is not None else None
-                ),
-                "persistence_next_recovery_at": (
-                    _epoch_to_iso8601(writer_status.next_recovery_at_epoch) if writer_status is not None else None
-                ),
-                "persistence_recovery_cooldown_seconds": (
-                    writer_status.recovery_cooldown_seconds
-                    if writer_status is not None
-                    else self._persistence_recovery_cooldown_seconds
-                ),
-                "persistence_queue_depth": self._writer.queue_depth if self._writer is not None else 0,
-                "persistence_queue_max": self._persistence_queue_max,
-                "persistence_blocking_requests": request_status["persistence_blocking_requests"],
-                "performance_metrics": self._metrics.snapshot(),
-                "scope_ttl_seconds": self._vault_ttl_seconds,
-                "max_active_scopes": self._max_active_scopes,
-                "allowlist_cache_enabled": self._allowlist_cache is not None,
-            }
-        )
-        return status
+        return {
+            "redact_active": request_status["redact_active"],
+            "rehydrate_active": request_status["rehydrate_active"],
+            "redact_max_concurrency": self._endpoint_limiters["redact"].max_concurrency,
+            "rehydrate_max_concurrency": self._endpoint_limiters["rehydrate"].max_concurrency,
+            "redact_saturated_count": request_status["redact_saturated_count"],
+            "rehydrate_saturated_count": request_status["rehydrate_saturated_count"],
+            "persistence_enabled": self._store is not None,
+            "persistence_mode": self._persistence_mode,
+            "persistence_status": persistence_status,
+            "persistence_state": persistence_state,
+            "persistence_block_on_error": self._persistence_block_on_error,
+            "persistence_healthy": writer_status.healthy if writer_status is not None else True,
+            "persistence_worker_alive": writer_status.worker_alive if writer_status is not None else True,
+            "persistence_worker_restart_count": (
+                writer_status.worker_restart_count if writer_status is not None else 0
+            ),
+            "persistence_last_worker_restart_at": (
+                _epoch_to_iso8601(writer_status.last_worker_restart_at_epoch)
+                if writer_status is not None
+                else None
+            ),
+            "persistence_last_error": writer_status.last_error if writer_status is not None else "",
+            "persistence_last_error_type": writer_status.last_error_type if writer_status is not None else "",
+            "persistence_last_error_category": (
+                writer_status.last_error_category if writer_status is not None else ""
+            ),
+            "persistence_last_error_status_code": (
+                writer_status.last_error_status_code if writer_status is not None else None
+            ),
+            "persistence_last_error_operation": (
+                writer_status.last_error_operation if writer_status is not None else ""
+            ),
+            "persistence_last_error_at": (
+                _epoch_to_iso8601(writer_status.last_error_at_epoch) if writer_status is not None else None
+            ),
+            "persistence_last_success_at": (
+                _epoch_to_iso8601(writer_status.last_success_at_epoch) if writer_status is not None else None
+            ),
+            "persistence_unhealthy_since": (
+                _epoch_to_iso8601(writer_status.unhealthy_since_epoch) if writer_status is not None else None
+            ),
+            "persistence_consecutive_failures": (
+                writer_status.consecutive_failures if writer_status is not None else 0
+            ),
+            "persistence_recovery_attempts": writer_status.recovery_attempts if writer_status is not None else 0,
+            "persistence_last_recovery_attempt_at": (
+                _epoch_to_iso8601(writer_status.last_recovery_attempt_at_epoch) if writer_status is not None else None
+            ),
+            "persistence_next_recovery_at": (
+                _epoch_to_iso8601(writer_status.next_recovery_at_epoch) if writer_status is not None else None
+            ),
+            "persistence_recovery_cooldown_seconds": (
+                writer_status.recovery_cooldown_seconds
+                if writer_status is not None
+                else self._persistence_recovery_cooldown_seconds
+            ),
+            "persistence_queue_depth": self._writer.queue_depth if self._writer is not None else 0,
+            "persistence_queue_max": self._persistence_queue_max,
+            "persistence_blocking_requests": request_status["persistence_blocking_requests"],
+            "performance_metrics": self._metrics.snapshot(),
+            "scope_ttl_seconds": self._vault_ttl_seconds,
+            "max_active_scopes": self._max_active_scopes,
+            "allowlist_cache_enabled": self._allowlist_cache is not None,
+        }
 
     def process_inbound(
         self,

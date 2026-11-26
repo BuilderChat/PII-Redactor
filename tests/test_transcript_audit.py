@@ -24,8 +24,6 @@ _SERVER_ENV_KEYS = (
     "PII_REDACTOR_API_KEY",
     "PII_REDACTOR_API_KEY_SHA256",
     "PII_REDACTOR_REQUIRE_API_KEY",
-    "PII_REDACTOR_USE_PRESIDIO",
-    "PII_REDACTOR_USE_GLINER",
     "PII_REDACTOR_PERSISTENCE_MODE",
     "PII_REDACTOR_REQUIRE_PERSISTENCE",
     "PII_REDACTOR_AUDIT_MAX_TURNS",
@@ -43,8 +41,6 @@ def _load_server(monkeypatch, **env: str):
         "PII_REDACTOR_LOAD_DOTENV": "false",
         "PII_REDACTOR_REQUIRE_API_KEY": "true",
         "PII_REDACTOR_API_KEY": "audit-test-key",
-        "PII_REDACTOR_USE_PRESIDIO": "false",
-        "PII_REDACTOR_USE_GLINER": "false",
         "PII_REDACTOR_PERSISTENCE_MODE": "none",
         "PII_REDACTOR_REQUIRE_PERSISTENCE": "false",
     }
@@ -61,7 +57,7 @@ def test_audit_service_reuses_scoped_allowlist_without_live_vault_state(tmp_path
     cache = LocalAllowlistCache(str(tmp_path / "allowlists"))
     cache.refresh(client_id="client-a", assistant_id="assistant-a", terms=["Windsor"])
     service = TranscriptAuditService(
-        engine=PIIEngine(use_presidio=False, use_gliner=False),
+        engine=PIIEngine(),
         allowlist_cache=cache,
     )
     try:
@@ -92,7 +88,7 @@ def test_audit_service_reuses_scoped_allowlist_without_live_vault_state(tmp_path
 
 def test_audit_service_enforces_configured_bounds() -> None:
     service = TranscriptAuditService(
-        engine=PIIEngine(use_presidio=False, use_gliner=False),
+        engine=PIIEngine(),
         max_turns=1,
         max_characters=5,
     )

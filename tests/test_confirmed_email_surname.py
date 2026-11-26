@@ -12,7 +12,7 @@ PROMPT = "Is that email correct? And what's your last name, in case they need it
 @pytest.mark.parametrize("label", ["last name ", "my last name ", "surname ", "family name "])
 @pytest.mark.parametrize("name", ["doyon", "O’Neil", "pérez-garcía"])
 def test_confirmation_then_labelled_surname(prefix, label, name):
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         prefix + label + name, PIIVault(), previous_assistant_message=PROMPT,
     )
     assert result.redacted_text == prefix + label + "<ln_1>"
@@ -27,13 +27,13 @@ def test_confirmation_then_labelled_surname(prefix, label, name):
     "correct email", "the last name field is missing",
 ])
 def test_confirmation_rule_rejects_prose_and_missing_values(text):
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(text, PIIVault(), previous_assistant_message=PROMPT)
+    result = PIIEngine().redact(text, PIIVault(), previous_assistant_message=PROMPT)
     assert result.redacted_text == text
     assert result.replacements == {}
 
 
 def test_confirmation_surname_allowlist():
-    result = PIIEngine(use_presidio=False, use_gliner=False).redact(
+    result = PIIEngine().redact(
         "correct email last name windsor", PIIVault(), previous_assistant_message=PROMPT,
         non_name_allowlist=["windsor"],
     )
@@ -47,6 +47,6 @@ def test_confirmation_replay_keeps_first_and_last_entities_separate():
         TranscriptTurn("user", "Avery"),
         TranscriptTurn("assistant", PROMPT),
         TranscriptTurn("user", "correct email last name doyon"),
-    ], engine=PIIEngine(use_presidio=False, use_gliner=False))
+    ], engine=PIIEngine())
     assert result.user_turns[-1].redacted_text == "correct email last name <ln_1>"
     assert result.token_to_value == {"<em_1>": "avery@example.com", "<fn_1>": "Avery", "<ln_1>": "doyon"}

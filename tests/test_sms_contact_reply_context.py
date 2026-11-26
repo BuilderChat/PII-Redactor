@@ -12,7 +12,7 @@ from src.transcript_replay import TranscriptTurn, replay_transcript
 def test_prompted_single_name_and_email_preserve_the_complete_name(name, layout):
     body = {"name": name, "name_email": name + "\nexample@example.com",
             "email_name": "example@example.com\n" + name}[layout]
-    engine = PIIEngine(use_gliner=False, use_presidio=False)
+    engine = PIIEngine()
     result = engine.redact(body, PIIVault(), previous_assistant_message="Can I get your first name?",
                            pending_name_fields=["first_name"])
     assert result.replacements["<fn_1>"] == name
@@ -27,7 +27,7 @@ def test_prompted_single_name_and_email_preserve_the_complete_name(name, layout)
 def test_acknowledgments_commands_and_questions_do_not_become_names(word, layout):
     body = {"alone": word, "before_email": word + "\nexample@example.com",
             "after_email": "example@example.com\n" + word}[layout]
-    result = PIIEngine(use_gliner=False, use_presidio=False).redact(
+    result = PIIEngine().redact(
         body, PIIVault(), previous_assistant_message="Can I get your first name?",
         pending_name_fields=["first_name"],
     )
@@ -38,7 +38,7 @@ def test_acknowledgments_commands_and_questions_do_not_become_names(word, layout
 
 
 def test_contact_before_single_name_requires_name_context_and_respects_allowlist():
-    engine = PIIEngine(use_gliner=False, use_presidio=False)
+    engine = PIIEngine()
     body = "example@example.com\nAvery"
     assert engine.redact(body, PIIVault()).redacted_text == "<em_1>\nAvery"
     result = engine.redact(body, PIIVault(), previous_assistant_message="What's your first name?",
@@ -47,7 +47,7 @@ def test_contact_before_single_name_requires_name_context_and_respects_allowlist
 
 
 def test_sms_context_replay_and_live_engine_agree_without_voice_transcript():
-    engine = PIIEngine(use_gliner=False, use_presidio=False)
+    engine = PIIEngine()
     prompt = "Can I get your first name and email for your meeting?"
     body = "example@example.com\nJames"
     result = replay_transcript([
@@ -62,21 +62,21 @@ def test_sms_context_replay_and_live_engine_agree_without_voice_transcript():
     ("example@example.com\nAvery Doyon", "<em_1>\n<fn_1> <ln_1>"),
 ])
 def test_full_name_collection_protects_both_names_in_either_contact_order(body, expected):
-    result = PIIEngine(use_gliner=False, use_presidio=False).redact(
+    result = PIIEngine().redact(
         body, PIIVault(), previous_assistant_message="What's your first and last name?",
     )
     assert result.redacted_text == expected
 
 
 def test_last_name_request_does_not_assign_first_name_to_single_contact_tail():
-    result = PIIEngine(use_gliner=False, use_presidio=False).redact(
+    result = PIIEngine().redact(
         "example@example.com\nDoyon", PIIVault(), previous_assistant_message="What's your last name?",
     )
     assert result.redacted_text == "<em_1>\n<ln_1>"
 
 
 def test_name_detection_does_not_consume_an_arbitrary_contact_tail_sentence():
-    result = PIIEngine(use_gliner=False, use_presidio=False).redact(
+    result = PIIEngine().redact(
         "example@example.com\nJames will call tomorrow", PIIVault(),
         previous_assistant_message="What's your first name?",
     )

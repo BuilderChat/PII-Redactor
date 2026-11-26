@@ -8,7 +8,7 @@ from src.transcript_replay import TranscriptTurn, replay_transcript
 
 
 def redact(text, prompt=None, vault=None, pending=None):
-    return PIIEngine(use_presidio=False, use_gliner=False).redact(
+    return PIIEngine().redact(
         text,
         vault if vault is not None else PIIVault(),
         previous_assistant_message=prompt,
@@ -151,7 +151,7 @@ def test_business_collection_replay_retains_original_person_identity():
     ]
     result = replay_transcript(
         [TranscriptTurn(role=role, content=content) for role, content in turns],
-        engine=PIIEngine(use_presidio=False, use_gliner=False),
+        engine=PIIEngine(),
     )
     assert result.user_turns[0].redacted_text == "name's <fn_1>. email is <em_1>"
     assert [turn.redacted_text for turn in result.user_turns[1:5]] == [

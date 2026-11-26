@@ -13,7 +13,7 @@ def _replay(
 ):
     return replay_transcript(
         [TranscriptTurn(role=role, content=content) for role, content in turns],
-        engine=PIIEngine(use_presidio=False, use_gliner=False),
+        engine=PIIEngine(),
         non_name_allowlist=non_name_allowlist,
     )
 
@@ -56,7 +56,7 @@ def test_replay_uses_persisted_pending_name_context() -> None:
                 pending_name_fields=("first_name",),
             ),
         ],
-        engine=PIIEngine(use_presidio=False, use_gliner=False),
+        engine=PIIEngine(),
     )
 
     assert result.user_turns[-1].redacted_text == "<fn_1>"
@@ -264,10 +264,10 @@ def test_replay_preserves_two_person_suffix_flow() -> None:
         ]
     )
 
-    assert result.user_turns[-1].redacted_text == "<fn_1> <ln_1> Sr. & <fn_2> <ln_2>"
+    assert result.user_turns[-1].redacted_text == "<fn_1> <ln_1> & <fn_2> <ln_2>"
     assert result.token_to_value == {
         "<fn_1>": "Sebero",
-        "<ln_1>": "Marin",
+        "<ln_1>": "Marin Sr.",
         "<fn_2>": "Erika",
         "<ln_2>": "Canela",
     }
@@ -341,6 +341,6 @@ def test_replay_rejects_invalid_or_unbounded_input(turns, kwargs, message: str) 
     with pytest.raises(ValueError, match=message):
         replay_transcript(
             turns,
-            engine=PIIEngine(use_presidio=False, use_gliner=False),
+            engine=PIIEngine(),
             **kwargs,
         )

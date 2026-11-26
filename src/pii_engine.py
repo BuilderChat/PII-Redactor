@@ -6,10 +6,12 @@ import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any
 
 from .business_reply_context import business_answer_ranges, requested_business_field
 from .config import ENTITY_KEYS, NAME_ENTITY_KEYS, get_settings
+from .localized_name_questions import is_localized_name_non_answer, localized_name_request_type
+from .name_gazetteer import corroborates_name_pair, is_known_given_name
+from .name_suffixes import PERSON_SUFFIX_PATTERN, is_registered_suffixed_term
 from .pii_vault import PIIVault
 
 
@@ -21,6 +23,16 @@ PHONE_RE = re.compile(
 )
 PROMPTED_UNUSUAL_PHONE_RE = re.compile(
     r"(?<!\d)(?P<area>[2-9]\d{2})[\s./\-]+(?P<middle>\d{4})[\s./\-]+(?P<tail>\d{3})(?!\d)"
+)
+PROMPTED_EN_DASH_PHONE_RE = re.compile(
+    r"\s*(?P<number>[2-9][0-9]{2}(?:-[2-9][0-9]{2}–|–[2-9][0-9]{2}[-–])[0-9]{4})\s*"
+)
+BRAZIL_MOBILE_PATTERN = r"\+55[ \t]+[1-9][0-9][ \t]+9[0-9]{4}-[0-9]{4}"
+PHONE_NUMBER_END = r"(?![\w–—-]|[.,][0-9])"
+WHATSAPP_BRAZIL_MOBILE_RE = re.compile(
+    r"\bwhatsapp(?:[ \t]+(?:é|is)\b)?(?:[ \t]*[:=][ \t]*|[ \t]+)"
+    rf"(?P<number>{BRAZIL_MOBILE_PATTERN}){PHONE_NUMBER_END}",
+    re.IGNORECASE,
 )
 COMMON_CONSUMER_EMAIL_DOMAINS = {
     "aol.com",
@@ -51,12 +63,146 @@ SPACED_EMAIL_PREFIX_EXCLUSIONS = {
 }
 NAME_JOINER_CHARS = "'’‘`-"
 NAME_WORD_PATTERN = rf"[^\W\d_]+(?:[{re.escape(NAME_JOINER_CHARS)}](?![sS]\b)[^\W\d_]+)*"
+PROMPTED_EMAIL_DOMAIN_GAP_RE = re.compile(
+    rf"\s*(?:{NAME_WORD_PATTERN}\.[ \t]+|"
+    r"(?i:(?:my[ \t]+)?e-?mail(?:[ \t]+address)?(?:[ \t]+is[ \t]+|[ \t]*:[ \t]*)))?"
+    r"(?P<email>(?P<local>[A-Za-z0-9][A-Za-z0-9._%+-]{0,63})@[ \t]+"
+    r"(?P<domain>(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}))"
+    r"[.!?]?\s*"
+)
+FORMER_OWNER_CONTEXT = r"\b(?:original|previous|prior|former|last|old)\s+(?:home\s*)?owners?"
+PERSON_CLAUSE_END = r"(?=\s*(?:[.!?;](?!\w)|$))"
+THIRD_PARTY_SHARED_SURNAME_RE = re.compile(
+    rf"(?:\b(?:the|an?)\s+appraiser\s+for|\b(?:my|our)\s+(?:appraisal\s+)?clients\s+(?:are|were)"
+    rf"|{FORMER_OWNER_CONTEXT}\s+(?:was|were))\s+"
+    rf"(?P<first>{NAME_WORD_PATTERN})\s+(?:and|&)\s+"
+    rf"(?P<second>{NAME_WORD_PATTERN})\s+(?P<surname>{NAME_WORD_PATTERN}){PERSON_CLAUSE_END}",
+    re.IGNORECASE,
+)
+FORMER_OWNER_SURNAME_RE = re.compile(
+    rf"{FORMER_OWNER_CONTEXT}\s+(?:was|were)\s+(?P<surname>{NAME_WORD_PATTERN}){PERSON_CLAUSE_END}",
+    re.IGNORECASE,
+)
+BOUNDED_NAME_PAIR = rf"(?P<first>{NAME_WORD_PATTERN})[ \t]+(?P<last>{NAME_WORD_PATTERN})\b"
+THIRD_PARTY_PERSON_CLAUSE_END = rf"(?:{PERSON_CLAUSE_END}|(?=[ \t]+(?:is|was|has|wants|needs|asked|would)\b))"
+NAMED_BUYER_RE = re.compile(
+    rf"\b(?:(?:my|our)\s+buyer(?:[ \t]+(?:is|named))?|the\s+buyer[ \t]+(?:is|named))[ \t]+"
+    rf"{BOUNDED_NAME_PAIR}{THIRD_PARTY_PERSON_CLAUSE_END}",
+    re.IGNORECASE,
+)
+LABELLED_BUYER_RE = re.compile(
+    rf"(?:[.!?]+[ \t]*|\n[ \t]*)buyer[ \t]*:?[ \t]+{BOUNDED_NAME_PAIR}{PERSON_CLAUSE_END}",
+    re.IGNORECASE,
+)
+REALTOR_RELATIONSHIP_RE = re.compile(
+    rf"\b(?:my|our)\s+(?:realtor|real estate agent)(?:['’]s\s+name)?\s+(?:is|was|named)\s+"
+    rf"{BOUNDED_NAME_PAIR}{THIRD_PARTY_PERSON_CLAUSE_END}",
+    re.IGNORECASE,
+)
+REALTOR_NAME_REPLY_RE = re.compile(
+    rf"^\s*{BOUNDED_NAME_PAIR}[ \t]+is[ \t]+(?:her|his|their)[ \t]+name\b",
+    re.IGNORECASE,
+)
+THIRD_PARTY_FIRST_NAME_QUESTION_RE = re.compile(
+    r"\b(?:what(?:['’]s|\s+is)|(?:can|could|would)\s+you\s+(?:share|provide))\s+"
+    r"(?:their|his|her|(?:your|the)\s+(?:buyer|client|realtor)['’]s)\s+first\s+name\b[^.!?]{0,80}\?\s*$",
+    re.IGNORECASE,
+)
+THIRD_PARTY_GIVEN_NAMES_RE = re.compile(
+    rf"^\s*(?P<first>{NAME_WORD_PATTERN})\s+(?:and|&)\s+(?P<second>{NAME_WORD_PATTERN})\s*[.!?]?\s*$",
+    re.IGNORECASE,
+)
+THIRD_PARTY_SINGLE_GIVEN_NAME_RE = re.compile(rf"^\s*(?P<first>{NAME_WORD_PATTERN})\s*[.!?]?\s*$")
+THIRD_PARTY_REGISTRATION_RE = re.compile(
+    r"\b(?:register|book)\s+(?:them|your\s+(?:buyer|client)|the\s+(?:buyer|client))\b",
+    re.IGNORECASE,
+)
+THIRD_PARTY_CONTACT_REPLY_RE = re.compile(
+    rf"\b(?:reach|contact)\s+them\s+(?:is|by)\s+(?:email|phone)[.!?]\s+"
+    rf"{BOUNDED_NAME_PAIR}(?=[ \t]*,[ \t]*(?:{EMAIL_RE.pattern}|{PHONE_RE.pattern}|<(?:em|ph)_\d+>))",
+    re.IGNORECASE,
+)
+MIXED_BUYER_VISITOR_INTRO_RE = re.compile(
+    r"^\s*(?:i\s+am|i['’]m|my\s+name\s+is)\s+(?!(?:the|a|your)\s+buyer\b)",
+    re.IGNORECASE,
+)
+PHONE_REPLY_SIGNATURE_RE = re.compile(
+    rf"(?:[.!?][ \t]+|\n[ \t]*){BOUNDED_NAME_PAIR}[ \t,;:]+{PHONE_RE.pattern}"
+)
+EMAIL_THEN_NAME_CLAUSE_RE = re.compile(
+    rf"^\s*(?P<email>{EMAIL_RE.pattern})[ \t]+{BOUNDED_NAME_PAIR}"
+    r"[ \t]*[,;][ \t]*(?:i (?:am|was)|we (?:are|were)|i['’]m|we['’]re)"
+    r"[ \t]+(?:building|interested|looking|moving|planning|considering)\b",
+    re.IGNORECASE,
+)
+BROKERAGE_SIGNOFF_NAME_RE = re.compile(
+    rf"(?:[-–—]{{1,2}}[ \t]+|\n[ \t]*){BOUNDED_NAME_PAIR}[ \t]*,[ \t]*"
+    r"[^,.!?\n]{0,75}\b(?:realtors?|realty|real estate|brokerage)\b"
+    r"[^,.!?\n]{0,40}[.!]?\s*$",
+    re.IGNORECASE,
+)
+BROKERAGE_PHONE_SIGNOFF_RE = re.compile(
+    rf"(?:[.!?]+[ \t]*|\n[ \t]*){BOUNDED_NAME_PAIR}[ \t,;:]+(?:{PHONE_RE.pattern}|<ph_\d+>)"
+    r"[ \t,;:]+[^,.!?\n]{0,75}\b(?:realty|real estate|brokerage|realtors?)\b"
+    r"[^,.!?\n]{0,40}[.!]?\s*$",
+    re.IGNORECASE,
+)
+SIGNATURE_PHONE = rf"(?:{PHONE_RE.pattern}|<ph_\d+>)"
+SIGNATURE_EMAIL = rf"(?i:{EMAIL_RE.pattern}|<em_\d+>)"
+PHONE_THEN_SIGNATURE_RE = re.compile(
+    rf"^\s*(?P<contact>{SIGNATURE_PHONE})[ \t]*(?:\.{{3}}|…)[ \t]*"
+    rf"{BOUNDED_NAME_PAIR}[.!?]?\s*$",
+)
+PHONE_PREFERENCE_SIGNATURE_RE = re.compile(
+    rf"^\s*(?P<contact>{SIGNATURE_PHONE})[ \t]+or[ \t]+text"
+    rf"(?:[ \t]+(?:message|instead))?[ \t]*\([ \t]*{BOUNDED_NAME_PAIR}\)?[.!?]?\s*$",
+    re.IGNORECASE,
+)
+LABELLED_PHONE_SIGNATURE_RE = re.compile(
+    rf"^\s*phone[ \t]*[-–—:][ \t]*{BOUNDED_NAME_PAIR}[ \t]*[-–—,:][ \t]*"
+    rf"(?P<contact>{SIGNATURE_PHONE})[.!?]?\s*$",
+    re.IGNORECASE,
+)
+# A recognizable mailing line establishes a signature boundary without producing
+# an address redaction span.
+MAILING_LINE_SIGNATURE_RE = re.compile(
+    rf"(?:[.!?][ \t]+|\n[ \t]*){BOUNDED_NAME_PAIR}[ \t]*,[ \t]*\d{{1,6}}[ \t]+"
+    rf"(?:{NAME_WORD_PATTERN}[ \t]+){{1,5}}"
+    r"(?:street|st|avenue|ave|road|rd|drive|dr|way|lane|ln|court|ct|boulevard|blvd|circle|cir)"
+    rf"\.?[ \t]*,[ \t]*(?:{NAME_WORD_PATTERN}[ \t]+){{0,3}}{NAME_WORD_PATTERN}"
+    rf"[ \t]*,[ \t]*[a-z]{{2}}(?:[ \t]+\d{{5}}(?:-\d{{4}})?)?\.[ \t]+"
+    rf"(?P<contact>{SIGNATURE_PHONE})(?=[ \t.,;!?]|$)",
+    re.IGNORECASE,
+)
+CLOSING_EMAIL_SIGNATURE_RE = re.compile(
+    rf"\b(?i:best|regards|kind regards|sincerely),[ \t\n]+{BOUNDED_NAME_PAIR}[ \t]+"
+    rf"(?:(?P<affiliation>{NAME_WORD_PATTERN}(?:[ \t]+{NAME_WORD_PATTERN}){{0,3}})[ \t]+)?"
+    rf"(?P<contact>{SIGNATURE_EMAIL})(?=[ \t\n.,;!?]|$)",
+)
+AFFILIATED_VISITOR_SIGNATURE_RE = re.compile(
+    rf"^\s*{BOUNDED_NAME_PAIR}[ \t]+with[ \t]+"
+    rf"(?P<affiliation>{NAME_WORD_PATTERN}(?:[ \t]+{NAME_WORD_PATTERN}){{1,3}})\.[ \t]+"
+    r"(?:do|can|could|would)[ \t]+you\b[^?!\n]{0,100}"
+    r"\b(?:model|floor plan|layout|home|lot)\b[^?!\n]{0,65}\?",
+    re.IGNORECASE,
+)
+_SIGNATURE_NON_PERSON_ENDINGS = frozenset({
+    "creek", "estates", "grove", "heights", "hills", "lake", "park", "pointe", "ridge", "trails", "village",
+    "realty", "realtors", "brokerage",
+})
+_BOUNDED_CONTACT_SIGNATURE_PATTERNS = (
+    MAILING_LINE_SIGNATURE_RE, CLOSING_EMAIL_SIGNATURE_RE, AFFILIATED_VISITOR_SIGNATURE_RE,
+)
+_PROMPTED_PHONE_SIGNATURE_PATTERNS = (
+    PHONE_THEN_SIGNATURE_RE, PHONE_PREFERENCE_SIGNATURE_RE, LABELLED_PHONE_SIGNATURE_RE,
+)
 CONTRACTED_NAME_PREFIX_RE = re.compile(r"^\s*(?:my\s+)?name['’]s\s+", re.IGNORECASE)
 NAME_INTRO_RE = re.compile(
     r"\b(?P<cue>(?:my\s+)?name['’]s|my\s+n(?:ame|amie|ae|me)s?(?:\s+is)?|i\s+am|i'm|this\s+is)\s+"
     rf"(?P<candidate>{NAME_WORD_PATTERN}(?:\s+{NAME_WORD_PATTERN}){{0,4}})",
     re.IGNORECASE,
 )
+NAME_ADDITIVE_TOO_RE = re.compile(r"(?<=\S)[ \t]+too(?=\s*(?:[,.!?;:]|$)|[ \t]+(?i:and|but)\b)")
 OPENING_GREETING_CONTEXT_RE = re.compile(
     r"<opening_greeting_context\b[^>]*>.*?</opening_greeting_context>",
     re.IGNORECASE | re.DOTALL,
@@ -66,6 +212,9 @@ CASUAL_IM_NAME_INTRO_RE = re.compile(
     rf"(?P<cue>i\s*m|im)\s+(?P<name>{NAME_WORD_PATTERN})\b"
     r"(?P<tail>\s+(?:how\s+are\s+you|nice\s+to\s+meet\s+you|thanks?|thank\s+you)\b)?",
     re.IGNORECASE | re.UNICODE,
+)
+CASUAL_HERE_NAME_INTRO_RE = re.compile(
+    rf"^\s*(?i:hi|hello|hey),\s*(?P<name>{NAME_WORD_PATTERN})\s+(?i:here)\s*[.!]?\s*$"
 )
 NAME_REPLY_RE = re.compile(r"^\s*[A-Z][A-Za-z'\-]*(?:\s+[A-Z][A-Za-z'\-]*){0,4}[.!?]?\s*$")
 PROMPTED_APOLOGY_NAME_RE = re.compile(
@@ -110,16 +259,61 @@ PROMPTED_LAST_NAME_COURTESY_TAIL_RE = re.compile(
     r"^\s*[.!?]\s+(?:with\s+thanks|thanks|thank\s+you)\b",
     re.IGNORECASE | re.UNICODE,
 )
+PROMPTED_LAST_NAME_FOLLOWUP_RE = re.compile(
+    r"^\s+(?:(?:thanks|thank\s+you)\s*[.!]?\s*$"
+    r"|will\s+they\s+answer\b[^,.!?]{1,100},\s*(?:what|when|how)\b)",
+    re.IGNORECASE,
+)
+PROMPTED_FIRST_NAME_REALTOR_TAIL_RE = re.compile(
+    r"^\s*[-–—]\s*realtor\s+with\s+(?=[^\W\d_])",
+    re.IGNORECASE,
+)
 PROMPTED_NAME_POSSESSIVE_SUFFIX_RE = re.compile(r"^\s*['’‘`]s\b", re.IGNORECASE | re.UNICODE)
 NAME_CORRECTION_NEGATIVE_CONTACT_TAIL_RE = re.compile(
     r"^\s+(?:and\s+)?(?:no|nope|nah|none|not\s+(?:now|yet|right\s+now))"
     r"(?:\s+(?:email|e-mail|thanks?|thank\s+you))?\s*[.!?]*\s*$",
     re.IGNORECASE | re.UNICODE,
 )
+CONFIRMED_NAME_PHONE_FOLLOWUP_RE = re.compile(
+    r"[!,] you['’]re all set(?: on our (?:end|side))?\. "
+    r"would you (?:also )?(?:like to )?add a phone number\b[^?.!]{0,180}\?",
+    re.IGNORECASE,
+)
+PROMPTED_LAST_AFTER_BOUND_FIRST_RE = re.compile(
+    rf"\s*(?:(?:thanks|thank[ \t]+you)[,.!][ \t]+)?"
+    rf"(?P<anchor><fn_[0-9]+>|{NAME_WORD_PATTERN})[ \t]+"
+    rf"(?P<name>{NAME_WORD_PATTERN})[.!]?\s*",
+    re.IGNORECASE,
+)
+PROMPTED_FIRST_BEFORE_BOUND_LAST_RE = re.compile(
+    rf"\s*(?P<name>{NAME_WORD_PATTERN})[ \t]+and[ \t]+(?:my[ \t]+)?last[ \t]+name[ \t]+is[ \t]+"
+    rf"(?P<anchor><ln_[0-9]+>|{NAME_WORD_PATTERN})[.!]?\s*",
+    re.IGNORECASE,
+)
+BOUND_LAST_CORRECTION_RE = re.compile(
+    rf"\s*sorry[,]?[ \t]+it(?:['’]?s|[ \t]+is)[ \t]+"
+    rf"(?P<anchor><ln_[0-9]+>|{NAME_WORD_PATTERN})[ \t]+"
+    rf"(?P<name>{NAME_WORD_PATTERN})[.!]?\s*",
+    re.IGNORECASE,
+)
 PROMPTED_LAST_NAME_GRATITUDE_RE = re.compile(
     rf"^\s*(?P<prefix>thank\s+you|thanks|thx|ty|thankyou|thank)\b"
     rf"(?:(?:\s*[,.;:!?-]\s*)|\s+)(?P<name>{NAME_WORD_PATTERN})\b",
     re.IGNORECASE | re.UNICODE,
+)
+PROMPTED_LAST_NAME_AFTER_THANKS_RE = re.compile(
+    rf"^\s*(?:thank\s+you|thanks)[.!]\s+it(?:['’]s|\s+is)\s+"
+    rf"(?P<name>{NAME_WORD_PATTERN})\s*[.!?]?\s*$",
+    re.IGNORECASE,
+)
+PROMPTED_FIRST_NAME_APPRECIATION_TAIL_RE = re.compile(
+    r"^\s*[,.;!]\s+(?:thanks|thank\s+you)\s+for\b",
+    re.IGNORECASE,
+)
+PROMPTED_FULL_NAME_INVENTORY_REQUEST_TAIL_RE = re.compile(
+    r"^\s+(?:request|inquiry|looking)\s+for\s+(?:all|any)\s+"
+    r"(?:[a-z-]+\s+){0,5}(?:lots\s+available|available\s+lots)\s*[.!?]?\s*$",
+    re.IGNORECASE,
 )
 PROMPTED_LAST_NAME_COURTESY_CONTINUATION_RE = re.compile(
     r"^\s*(?:thank\s+you|thanks|thx|ty|thankyou|thank)\b"
@@ -211,9 +405,10 @@ PROMPTED_NAME_ALIAS_RE = re.compile(
 )
 PROMPTED_FIRST_NAME_TWO_PERSON_RE = re.compile(
     rf"^\s*(?P<f1>{NAME_WORD_PATTERN})\s+(?P<l1>{NAME_WORD_PATTERN})"
-    r"(?:\s+(?P<suffix>jr|sr)\.?)?"
+    rf"(?:[ \t]+(?P<suffix1>{PERSON_SUFFIX_PATTERN})\b\.?)?"
     r"\s*(?P<sep>&|\+|and)\s+"
-    rf"(?P<f2>{NAME_WORD_PATTERN})\s+(?P<l2>{NAME_WORD_PATTERN})\b",
+    rf"(?P<f2>{NAME_WORD_PATTERN})\s+(?P<l2>{NAME_WORD_PATTERN})\b"
+    rf"(?:[ \t]+(?P<suffix2>{PERSON_SUFFIX_PATTERN})\b)?",
     re.IGNORECASE | re.UNICODE,
 )
 PROMPTED_INITIAL_FULL_NAME_RE = re.compile(
@@ -407,6 +602,10 @@ ASSISTANT_LOCATION_CONTEXT_CUES = (
     "nearby",
     "where are you looking",
     "show you what we're building nearby",
+)
+COMMUNITY_MANAGER_CONTACT_OFFER_RE = re.compile(
+    r"\b(?:collect|gather|get|take|share|provide) (?:your )?contact (?:info(?:rmation)?|details) "
+    r"(?:so(?: that)?|for|with) (?:the|our|your) community (?:sales )?manager\b",
 )
 ASSISTANT_PLACE_REPLY_CONTEXT_CUES = (
     "available homes",
@@ -935,11 +1134,6 @@ BUSINESS_NAME_KEYWORDS = {
     "profile",
     "profiles",
 }
-PRESIDIO_ENTITY_MAP = {
-    "EMAIL_ADDRESS": "em",
-    "PHONE_NUMBER": "ph",
-}
-
 ALIAS_TO_ENTITY = {
     "first": "fn",
     "first_name": "fn",
@@ -990,55 +1184,14 @@ class RehydrationResult:
 
 
 class PIIEngine:
-    """PII detection/redaction with deterministic placeholder tokens.
+    """Detect PII with built-in rules and assign deterministic placeholder tokens."""
 
-    Detection order:
-    1) Presidio for regex-style entities (email/phone) when available.
-    2) GLiNER for names when available.
-    3) Built-in regex + heuristics as resilient fallback.
-    """
-
-    def __init__(
-        self,
-        use_presidio: bool | None = None,
-        use_gliner: bool | None = None,
-        gliner_model: str | None = None,
-        gliner_threshold: float | None = None,
-        gliner_labels: tuple[str, ...] | None = None,
-    ) -> None:
+    def __init__(self) -> None:
         settings = get_settings()
-
-        self._use_presidio = settings.use_presidio if use_presidio is None else use_presidio
-        self._presidio_minimal_recognizers = settings.presidio_minimal_recognizers
-        self._use_gliner = settings.use_gliner if use_gliner is None else use_gliner
-        self._gliner_allow_remote_download = settings.gliner_allow_remote_download
-        self._gliner_model_name = settings.gliner_model if gliner_model is None else gliner_model
-        self._gliner_threshold = settings.gliner_threshold if gliner_threshold is None else gliner_threshold
-        self._gliner_labels = settings.gliner_labels if gliner_labels is None else gliner_labels
         self._configured_non_name_terms = self._load_non_name_terms(
             csv_terms=settings.non_name_terms,
             json_path=settings.non_name_terms_json_path,
         )
-
-        self._presidio_analyzer: Any | None = None
-        self._gliner_model_handle: Any | None = None
-        self._presidio_load_error: str | None = None
-        self._gliner_load_error: str | None = None
-
-        self._init_external_detectors()
-
-    @property
-    def runtime_info(self) -> dict[str, Any]:
-        return {
-            "presidio_enabled": self._presidio_analyzer is not None,
-            "gliner_enabled": self._gliner_model_handle is not None,
-            "name_detection_mode": "gliner" if self._gliner_model_handle is not None else "heuristic",
-            "gliner_model": self._gliner_model_name,
-            "gliner_threshold": self._gliner_threshold,
-            "gliner_allow_remote_download": self._gliner_allow_remote_download,
-            "presidio_load_error": self._presidio_load_error,
-            "gliner_load_error": self._gliner_load_error,
-        }
 
     def redact(
         self,
@@ -1103,9 +1256,10 @@ class PIIEngine:
             if vault.has_token(original_token):
                 return original_token
 
-            compact_match = re.fullmatch(r"(fn|mn1|mn2|ln|em|ph)(\d+)", raw_content)
+            compact_match = re.fullmatch(r"(fn|mn1|mn2|ln|em|ph|pn_?)(\d+)", raw_content)
             if compact_match:
-                candidate = f"<{compact_match.group(1)}_{compact_match.group(2)}>"
+                entity = compact_match.group(1).rstrip("_")
+                candidate = f"<{entity}_{compact_match.group(2)}>"
                 if vault.has_token(candidate):
                     return candidate
 
@@ -1136,57 +1290,6 @@ class PIIEngine:
 
         return TOKEN_RE.sub(_replace, text)
 
-    def _init_external_detectors(self) -> None:
-        if self._use_presidio:
-            self._init_presidio()
-        if self._use_gliner:
-            self._init_gliner()
-
-    def _init_presidio(self) -> None:
-        try:
-            from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
-            from presidio_analyzer.nlp_engine import NlpEngineProvider
-            from presidio_analyzer.predefined_recognizers import EmailRecognizer, PhoneRecognizer
-
-            configuration = {
-                "nlp_engine_name": "spacy",
-                "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
-            }
-            provider = NlpEngineProvider(nlp_configuration=configuration)
-            nlp_engine = provider.create_engine()
-
-            registry = RecognizerRegistry(supported_languages=["en"])
-            if self._presidio_minimal_recognizers:
-                # Strict air-gap: register only entities we actually need (email/phone),
-                # avoiding URL/tldextract refresh behavior from broader recognizer sets.
-                registry.add_recognizer(EmailRecognizer(supported_language="en"))
-                registry.add_recognizer(PhoneRecognizer(supported_language="en"))
-            else:
-                registry.load_predefined_recognizers()
-
-            self._presidio_analyzer = AnalyzerEngine(
-                nlp_engine=nlp_engine,
-                registry=registry,
-                supported_languages=["en"],
-            )
-        except Exception as exc:  # pragma: no cover - depends on runtime deps
-            self._presidio_analyzer = None
-            self._presidio_load_error = str(exc)
-            LOGGER.info("Presidio unavailable; using regex fallback: %s", exc)
-
-    def _init_gliner(self) -> None:
-        try:
-            from gliner import GLiNER
-
-            self._gliner_model_handle = GLiNER.from_pretrained(
-                self._gliner_model_name,
-                local_files_only=not self._gliner_allow_remote_download,
-            )
-        except Exception as exc:  # pragma: no cover - depends on runtime deps
-            self._gliner_model_handle = None
-            self._gliner_load_error = str(exc)
-            LOGGER.info("GLiNER unavailable; using heuristic name detection: %s", exc)
-
     def _collect_spans(
         self,
         text: str,
@@ -1199,16 +1302,20 @@ class PIIEngine:
         runtime_non_name_terms = set(self._configured_non_name_terms)
         runtime_non_name_terms.update(self._normalize_non_name_terms(non_name_allowlist))
         business_field = requested_business_field(previous_assistant_message)
+        third_party_question = bool(THIRD_PARTY_FIRST_NAME_QUESTION_RE.search(previous_assistant_message or ""))
         assistant_name_request_type = (
-            None if business_field else self._assistant_name_request_type(previous_assistant_message)
+            None if business_field or third_party_question else self._assistant_name_request_type(previous_assistant_message)
         )
-        if assistant_name_request_type is None:
+        localized_request = None
+        if assistant_name_request_type is None and not third_party_question:
+            if not business_field:
+                localized_request = localized_name_request_type(previous_assistant_message)
             assistant_name_request_type = self._pending_name_request_type(
                 text,
                 pending_name_fields=pending_name_fields,
                 non_name_terms=runtime_non_name_terms,
-            )
-        assistant_requests_name = bool(
+            ) or localized_request
+        assistant_requests_name = not third_party_question and bool(
             assistant_name_request_type
             or (business_field is None and self._assistant_has_explicit_name_request(previous_assistant_message))
         )
@@ -1219,6 +1326,12 @@ class PIIEngine:
             non_name_terms=runtime_non_name_terms,
         )
 
+        if localized_request and (
+            is_localized_name_non_answer(text)
+            or self._normalize_text_phrase(text) in runtime_non_name_terms
+        ):
+            suppress_name_detection = True
+
         if vault is not None:
             spans.extend(
                 self._detect_repeat_value_spans(
@@ -1228,11 +1341,14 @@ class PIIEngine:
                     suppress_name_entities=suppress_name_detection,
                 )
             )
-        spans.extend(self._detect_email_phone_spans_presidio(text))
         spans.extend(self._detect_email_phone_spans_regex(text))
-        spans.extend(self._detect_prompted_spaced_email_spans(text, previous_assistant_message))
+        spaced_email_spans = self._detect_prompted_spaced_email_spans(text, previous_assistant_message)
+        spans.extend(spaced_email_spans)
         spans.extend(self._detect_prompted_unusual_phone_spans(text, previous_assistant_message))
         inferred_start = len(spans)
+        third_party_spans = self._detect_third_party_name_spans(
+            text, previous_assistant_message, runtime_non_name_terms, third_party_question=third_party_question,
+        )
 
         if not suppress_name_detection:
             spans.extend(self._detect_channel_labelled_name_spans(text, runtime_non_name_terms))
@@ -1246,38 +1362,44 @@ class PIIEngine:
             )
             spans.extend(self._detect_contact_with_parenthetical_name_spans(text, non_name_terms=runtime_non_name_terms))
             spans.extend(self._detect_signature_tail_name_spans(text, non_name_terms=runtime_non_name_terms))
+            spans.extend(
+                self._detect_corroborated_signature_spans(
+                    text, previous_assistant_message, runtime_non_name_terms,
+                    vault=vault, mixed_roles=bool(third_party_spans),
+                )
+            )
             spans.extend(self._detect_closing_signature_name_spans(text, non_name_terms=runtime_non_name_terms))
             spans.extend(self._detect_terminal_signature_name_spans(text, non_name_terms=runtime_non_name_terms))
             spans.extend(self._detect_realtor_pair_intro_spans(text, non_name_terms=runtime_non_name_terms))
             spans.extend(self._detect_affirmative_name_contact_spans(text, non_name_terms=runtime_non_name_terms))
             if vault is not None:
-                spans.extend(self._detect_name_correction_spans(text, vault, non_name_terms=runtime_non_name_terms))
+                spans.extend(self._detect_bound_name_reply_spans(
+                    text, vault, assistant_name_request_type, previous_assistant_message, runtime_non_name_terms,
+                ))
+                spans.extend(
+                    self._detect_name_correction_spans(
+                        text, vault, previous_assistant_message, non_name_terms=runtime_non_name_terms,
+                    )
+                )
             spans.extend(
                 self._detect_prompted_name_reply_spans(
                     text,
                     vault=vault,
                     request_type=assistant_name_request_type,
                     non_name_terms=runtime_non_name_terms,
+                    spaced_email_spans=spaced_email_spans,
                 )
             )
             spans.extend(self._detect_keyed_name_value_spans(text, non_name_terms=runtime_non_name_terms))
             spans.extend(self._detect_name_labelled_reply_spans(text, non_name_terms=runtime_non_name_terms))
 
-            name_spans = self._detect_name_spans_gliner(
-                text,
-                assistant_requests_name=assistant_requests_name,
-                non_name_terms=runtime_non_name_terms,
-            )
-            if name_spans:
-                spans.extend(name_spans)
-            else:
-                spans.extend(
-                    self._detect_name_spans_heuristic(
-                        text,
-                        assistant_requests_name=assistant_requests_name,
-                        non_name_terms=runtime_non_name_terms,
-                    )
+            spans.extend(
+                self._detect_name_spans_heuristic(
+                    text,
+                    assistant_requests_name=assistant_requests_name,
+                    non_name_terms=runtime_non_name_terms,
                 )
+            )
 
         business_ranges = business_answer_ranges(text, business_field)
         if business_ranges:
@@ -1289,6 +1411,15 @@ class PIIEngine:
                 if (span.entity_key != 'name' and span.entity_key not in NAME_ENTITY_KEYS)
                 or not any(start <= span.start and span.end <= end for start, end in business_ranges)
             ]
+        if third_party_spans:
+            spans = [
+                span for span in spans
+                if (span.entity_key != "name" and span.entity_key not in NAME_ENTITY_KEYS)
+                or not any(
+                    span.start < person.end and person.start < span.end for person in third_party_spans
+                )
+            ]
+            spans.extend(third_party_spans)
         return self._filter_internal_context_spans(text, spans)
 
     @staticmethod
@@ -1322,7 +1453,8 @@ class PIIEngine:
                 continue
 
             entity_key = token_match.group("entity")
-            if entity_key not in ENTITY_KEYS:
+            # Third-party evidence applies within the explicit relationship clause.
+            if entity_key not in ENTITY_KEYS or entity_key == "pn":
                 continue
 
             value = stored_value.strip()
@@ -1359,7 +1491,10 @@ class PIIEngine:
                 pattern = re.compile(re.escape(value), re.IGNORECASE)
             elif entity_key == "ph":
                 digits = re.sub(r"\D", "", value)
-                if len(digits) >= 10:
+                if re.fullmatch(BRAZIL_MOBILE_PATTERN, value):
+                    # Preserve the country code and avoid matching an unrelated local suffix.
+                    pattern = re.compile(rf"(?<![\w+]){re.escape(value)}{PHONE_NUMBER_END}")
+                elif len(digits) >= 10:
                     local = digits[-10:]
                     pattern = re.compile(
                         rf"(?<!\d)(?:\+?1[\s.\-+]*)?"
@@ -1450,15 +1585,57 @@ class PIIEngine:
         entity = "ln" if value.casefold() == surname.value.casefold() else "fn"
         return [Span(first_match.start(1) + base_offset, first_match.end(1) + base_offset, entity, value)]
 
+    def _detect_two_person_name_reply(self, text: str, non_name_terms: set[str]) -> list[Span] | None:
+        match = PROMPTED_FIRST_NAME_TWO_PERSON_RE.match(text)
+        if not match or not re.fullmatch(r"""[.,!?;:)\]}\"']*""", text[match.end():].strip()):
+            return None
+
+        candidates = []
+        for first_group, last_group, suffix_group in (("f1", "l1", "suffix1"), ("f2", "l2", "suffix2")):
+            first, last = match[first_group], match[last_group]
+            surname_end = match.end(suffix_group) if match[suffix_group] else match.end(last_group)
+            if suffix_group == "suffix1" and match[suffix_group] and text[surname_end:surname_end + 1] == ".":
+                surname_end += 1
+            surname = text[match.start(last_group):surname_end]
+            parts = [self._normalize_text_phrase(part) for part in (first, last)]
+            full = self._normalize_text_phrase(f"{first} {surname}")
+            registered = is_registered_suffixed_term(full, non_name_terms)
+            candidates.append((first_group, last_group, surname_end, surname, parts, full, registered))
+
+        has_registered_term = any(registered for _, _, _, _, _, _, registered in candidates)
+        spans = []
+        for first_group, last_group, surname_end, surname, parts, full, registered in candidates:
+            if registered:
+                continue
+            if (
+                any(self._is_blocked_name_token(part) or part in non_name_terms for part in parts)
+                or " ".join(parts) in non_name_terms
+                or full in non_name_terms
+                or self._looks_like_location_non_name_phrase(parts, non_name_terms)
+                or (has_registered_term and not corroborates_name_pair(match[first_group], match[last_group]))
+            ):
+                return [] if has_registered_term else None
+            spans.extend((
+                Span(*match.span(first_group), "fn", match[first_group]),
+                Span(match.start(last_group), surname_end, "ln", surname),
+            ))
+        return spans
+
     def _detect_prompted_name_reply_spans(
         self,
         text: str,
         vault: PIIVault | None,
         request_type: str | None,
         non_name_terms: set[str],
+        spaced_email_spans: list[Span] | tuple[Span, ...] = (),
     ) -> list[Span]:
         if request_type not in {"first", "last", "full"}:
             return []
+        additive_tail = NAME_ADDITIVE_TOO_RE.search(text)
+        if additive_tail and re.fullmatch(r"[\s.!?]*", text[additive_tail.end():]):
+            text = text[:additive_tail.start()]
+            if is_registered_suffixed_term(self._normalize_text_phrase(text), non_name_terms):
+                return []
         if request_type == "last":
             directional_answer = re.fullmatch(
                 rf"\s*(?P<name>{NAME_WORD_PATTERN})\s*[.!?]*\s*", text, flags=re.UNICODE,
@@ -1522,6 +1699,10 @@ class PIIEngine:
             )
 
         if request_type == "last":
+            after_thanks = PROMPTED_LAST_NAME_AFTER_THANKS_RE.fullmatch(working_text)
+            if after_thanks and after_thanks["name"][0].isupper():
+                base_offset = after_thanks.start("name")
+                working_text = working_text[base_offset:]
             if PROMPTED_LAST_NAME_COURTESY_CONTINUATION_RE.match(working_text):
                 return []
             gratitude_match = PROMPTED_LAST_NAME_GRATITUDE_RE.match(working_text)
@@ -1598,48 +1779,11 @@ class PIIEngine:
                                 ]
 
             if request_type == "first":
-                two_person_match = PROMPTED_FIRST_NAME_TWO_PERSON_RE.match(working_text)
-                if two_person_match:
-                    name_parts = [
-                        ("f1", "fn"),
-                        ("l1", "ln"),
-                        ("f2", "fn"),
-                        ("l2", "ln"),
+                paired_names = self._detect_two_person_name_reply(working_text, non_name_terms)
+                if paired_names is not None:
+                    return [
+                        _span(span.start, span.end, span.entity_key, span.value) for span in paired_names
                     ]
-                    values = {group: two_person_match.group(group) for group, _entity in name_parts}
-                    normalized_values = {
-                        group: self._normalize_text_phrase(value)
-                        for group, value in values.items()
-                    }
-                    trailing = working_text[two_person_match.end("l2") :].strip()
-                    lower_values = list(normalized_values.values())
-                    full_names = [
-                        f"{normalized_values['f1']} {normalized_values['l1']}",
-                        f"{normalized_values['f2']} {normalized_values['l2']}",
-                    ]
-                    if (
-                        (not trailing or re.fullmatch(r"[.,!?;:)\]}\"']*", trailing))
-                        and not any(self._is_blocked_name_token(token) for token in lower_values)
-                        and not any(token in non_name_terms for token in lower_values)
-                        and not any(full_name in non_name_terms for full_name in full_names)
-                        and not self._looks_like_location_non_name_phrase(
-                            [normalized_values["f1"], normalized_values["l1"]],
-                            non_name_terms,
-                        )
-                        and not self._looks_like_location_non_name_phrase(
-                            [normalized_values["f2"], normalized_values["l2"]],
-                            non_name_terms,
-                        )
-                    ):
-                        return [
-                            _span(
-                                two_person_match.start(group),
-                                two_person_match.end(group),
-                                entity,
-                                values[group],
-                            )
-                            for group, entity in name_parts
-                        ]
 
             initial_full_match = PROMPTED_INITIAL_FULL_NAME_RE.match(working_text)
             if initial_full_match:
@@ -1691,6 +1835,13 @@ class PIIEngine:
             # lowercase surnames remain valid after an explicit last-name ask.
             return [_span(match.start(1), match.end(1), "ln", value)]
 
+        if (
+            request_type == "last"
+            and value[0].isupper()
+            and PROMPTED_LAST_NAME_FOLLOWUP_RE.match(working_text[match.end(1):])
+        ):
+            return [_span(match.start(1), match.end(1), "ln", value)]
+
         # Support "name + contact" replies under prompted name collection flows:
         # - first-name prompt: "Lynn 925.963.1940"
         # - full-name prompt: "Angela wbarno2010@gmail.com"
@@ -1713,6 +1864,21 @@ class PIIEngine:
             if tail_text_for_first and (EMAIL_RE.search(tail_text_for_first) or PHONE_RE.search(tail_text_for_first)):
                 return [_span(match.start(1), match.end(1), "fn", value)]
 
+            if value[0].isupper() and any(
+                span.start > base_offset + match.end(1)
+                and re.fullmatch(r"\.[ \t]+", working_text[match.end(1):span.start - base_offset])
+                and re.fullmatch(r"[.!?]?\s*", working_text[span.end - base_offset:])
+                for span in spaced_email_spans
+            ):
+                return [_span(match.start(1), match.end(1), "fn", value)]
+
+            if (
+                value[0].isupper()
+                and PROMPTED_FIRST_NAME_APPRECIATION_TAIL_RE.match(tail_text_for_first)
+                and is_known_given_name(value)
+            ):
+                return [_span(match.start(1), match.end(1), "fn", value)]
+
             if had_acknowledgement_prefix and re.match(r"\s*[,.;:!?-–—]\s+", tail_text_for_first):
                 return [_span(match.start(1), match.end(1), "fn", value)]
 
@@ -1720,6 +1886,9 @@ class PIIEngine:
                 return [_span(match.start(1), match.end(1), "fn", value)]
 
             if value[0].isupper() and PROMPTED_FIRST_NAME_CONTACT_PREF_TAIL_RE.match(tail_text_for_first):
+                return [_span(match.start(1), match.end(1), "fn", value)]
+
+            if value[0].isupper() and PROMPTED_FIRST_NAME_REALTOR_TAIL_RE.match(tail_text_for_first):
                 return [_span(match.start(1), match.end(1), "fn", value)]
 
         if request_type == "full":
@@ -1922,6 +2091,18 @@ class PIIEngine:
                 full_value = f"{full_match.group(1)} {full_match.group(2)}"
                 full_normalized = self._normalize_text_phrase(full_value)
                 tail_after_full = working_text[full_match.end(2) :]
+                if request_type == "first" and PROMPTED_FULL_NAME_INVENTORY_REQUEST_TAIL_RE.fullmatch(tail_after_full):
+                    parts = [value.lower(), second_normalized]
+                    if (
+                        all(len(part) >= 3 and not self._is_blocked_name_token(part) for part in parts)
+                        and full_normalized not in non_name_terms
+                        and not self._looks_like_location_non_name_phrase(parts, non_name_terms)
+                        and not self._looks_like_company_non_name_phrase(parts)
+                    ):
+                        return [
+                            _span(full_match.start(1), full_match.end(1), "fn", full_match[1]),
+                            _span(full_match.start(2), full_match.end(2), "ln", full_match[2]),
+                        ]
                 tail_after_full_stripped = re.sub(r"^[\s,;:\-]+", "", tail_after_full)
                 has_contact_tail = bool(
                     tail_after_full_stripped
@@ -2269,6 +2450,106 @@ class PIIEngine:
             return []
         return [Span(match.start("name"), match.end("name"), "fn", value)]
 
+    def _detect_third_party_name_spans(
+        self, text: str, previous_assistant_message: str | None, non_name_terms: set[str],
+        *, third_party_question: bool,
+    ) -> list[Span]:
+        previous = previous_assistant_message or ""
+        patterns = [THIRD_PARTY_SHARED_SURNAME_RE, FORMER_OWNER_SURNAME_RE, NAMED_BUYER_RE, REALTOR_RELATIONSHIP_RE]
+        if third_party_question:
+            patterns.extend((THIRD_PARTY_GIVEN_NAMES_RE, THIRD_PARTY_SINGLE_GIVEN_NAME_RE))
+        if third_party_question or MIXED_BUYER_VISITOR_INTRO_RE.match(text):
+            patterns.append(LABELLED_BUYER_RE)
+        if THIRD_PARTY_REGISTRATION_RE.search(previous):
+            patterns.append(THIRD_PARTY_CONTACT_REPLY_RE)
+        if re.search(r"\byour\s+(?:realtor|real estate agent)\b", previous, re.IGNORECASE):
+            patterns.append(REALTOR_NAME_REPLY_RE)
+
+        spans: list[Span] = []
+        for pattern in patterns:
+            allow_lowercase_given = pattern in {NAMED_BUYER_RE, LABELLED_BUYER_RE}
+            for match in pattern.finditer(text):
+                groups = tuple(match.groupdict())
+                values = [match[group] for group in groups]
+                normalized = [self._normalize_text_phrase(value) for value in values]
+                if (
+                    any(
+                        len(value) < 2 or value.isupper()
+                        or (
+                            not value[0].isupper()
+                            and not (allow_lowercase_given and group == "first" and is_known_given_name(value))
+                        )
+                        or self._is_blocked_name_token(part) or part in non_name_terms
+                        for group, value, part in zip(groups, values, normalized)
+                    )
+                    or " ".join(normalized) in non_name_terms
+                    or self._looks_like_location_non_name_phrase(normalized, non_name_terms)
+                    or self._looks_like_company_non_name_phrase(normalized)
+                    or normalized[-1] in {"realty", "realtors", "brokerage"}
+                ):
+                    continue
+                if pattern in {THIRD_PARTY_SHARED_SURNAME_RE, THIRD_PARTY_GIVEN_NAMES_RE} and not all(
+                    is_known_given_name(value) for value in values[:2]
+                ):
+                    continue
+                spans.extend(Span(*match.span(group), "pn", match[group]) for group in groups)
+        return spans
+
+    def _detect_corroborated_signature_spans(
+        self, text: str, previous_assistant_message: str | None, non_name_terms: set[str],
+        *, vault: PIIVault | None, mixed_roles: bool,
+    ) -> list[Span]:
+        patterns = [BROKERAGE_SIGNOFF_NAME_RE, EMAIL_THEN_NAME_CLAUSE_RE, *_BOUNDED_CONTACT_SIGNATURE_PATTERNS]
+        if mixed_roles:
+            patterns.append(BROKERAGE_PHONE_SIGNOFF_RE)
+        if self._assistant_requests_phone_contact(previous_assistant_message):
+            patterns.extend((PHONE_REPLY_SIGNATURE_RE, *_PROMPTED_PHONE_SIGNATURE_PATTERNS))
+        email_requested = self._assistant_requests_email_contact(previous_assistant_message)
+        spans: list[Span] = []
+        for pattern in patterns:
+            for match in pattern.finditer(text):
+                first, last = match["first"], match["last"]
+                start, end = match.start("first"), match.end("last")
+                value = text[start:end]
+                contact = match.groupdict().get("contact")
+                if contact and contact.startswith("<") and (vault is None or not vault.has_token(contact)):
+                    continue
+                if pattern in _BOUNDED_CONTACT_SIGNATURE_PATTERNS or pattern in _PROMPTED_PHONE_SIGNATURE_PATTERNS:
+                    if last.casefold() in _SIGNATURE_NON_PERSON_ENDINGS:
+                        continue
+                    affiliation = match.groupdict().get("affiliation") or ""
+                    if affiliation and not all(word[0].isupper() for word in affiliation.split()):
+                        continue
+                if (
+                    self._normalize_text_phrase(value) in non_name_terms
+                    or not first[0].isupper()
+                    or not last[0].isupper()
+                    or any(self._is_blocked_name_token(word.casefold()) for word in (first, last))
+                    or not self._is_plausible_name_span(
+                        value, text, start, end, assistant_requests_name=False, non_name_terms=non_name_terms,
+                    )
+                ):
+                    continue
+
+                # A contact-shaped message still needs evidence of identity.
+                # An email matching the pair is sufficient. Otherwise, consult
+                # the gazetteer only in the bounded signature or contact reply.
+                email_matches_name = False
+                if pattern is EMAIL_THEN_NAME_CLAUSE_RE:
+                    local_part = match["email"].partition("@")[0].casefold()
+                    email_matches_name = re.sub(r"[._-]", "", local_part) == (first + last).casefold()
+                    if not email_matches_name and not email_requested:
+                        continue
+                if not email_matches_name and not corroborates_name_pair(first, last):
+                    continue
+                if pattern is AFFILIATED_VISITOR_SIGNATURE_RE and not is_known_given_name(first):
+                    continue
+                spans.extend((
+                    Span(start, match.end("first"), "fn", first),
+                    Span(match.start("last"), end, "ln", last),
+                ))
+        return spans
+
     def _detect_signature_tail_name_spans(self, text: str, non_name_terms: set[str]) -> list[Span]:
         match = SIGNATURE_TAIL_NAME_RE.search(text)
         if not match:
@@ -2415,7 +2696,68 @@ class PIIEngine:
             Span(match.start("l2"), match.end("l2"), "mn2", l2),
         ]
 
-    def _detect_name_correction_spans(self, text: str, vault: PIIVault, non_name_terms: set[str]) -> list[Span]:
+    def _detect_bound_name_reply_spans(
+        self,
+        text: str,
+        vault: PIIVault,
+        request_type: str | None,
+        previous_assistant_message: str | None,
+        non_name_terms: set[str],
+    ) -> list[Span]:
+        if request_type == "first":
+            match = PROMPTED_FIRST_BEFORE_BOUND_LAST_RE.fullmatch(text)
+            anchor_entity, name_entity = "ln", "fn"
+        elif request_type == "last":
+            match = PROMPTED_LAST_AFTER_BOUND_FIRST_RE.fullmatch(text)
+            anchor_entity, name_entity = "fn", "ln"
+        else:
+            match = None
+        if not match and request_type != "first":
+            correction = BOUND_LAST_CORRECTION_RE.fullmatch(text)
+            if correction and (request_type == "last" or self._assistant_requests_phone_contact(previous_assistant_message)):
+                match = correction
+                anchor_entity = name_entity = "ln"
+        if not match:
+            return []
+
+        anchor, name = match["anchor"], match["name"]
+        normalized_name = self._normalize_text_phrase(name)
+        if (
+            not name[0].isupper()
+            or self._is_blocked_name_token(name.casefold())
+            or name.casefold() in PROMPTED_NAME_REPLY_NON_NAME_STARTERS
+            or normalized_name in non_name_terms
+        ):
+            return []
+
+        anchor_is_token = anchor.startswith("<")
+        if anchor_is_token:
+            bound_name = vault.get(anchor)
+        else:
+            bound_name = next((
+                value for token, value in vault.items().items()
+                if token.startswith(f"<{anchor_entity}_") and value.casefold() == anchor.casefold()
+            ), None)
+        if not bound_name or name.casefold() == bound_name.casefold():
+            return []
+        parts = (name, bound_name) if name_entity == "fn" else (bound_name, name)
+        full_name = self._normalize_text_phrase(" ".join(parts))
+        if full_name in non_name_terms or is_registered_suffixed_term(full_name, non_name_terms):
+            return []
+
+        # A surname extension registers separately so earlier references keep their binding.
+        spans = [Span(*match.span("name"), name_entity, name)]
+        if not anchor_is_token:
+            spans.append(Span(*match.span("anchor"), anchor_entity, anchor))
+        return spans
+
+    def _detect_name_correction_spans(
+        self,
+        text: str,
+        vault: PIIVault,
+        previous_assistant_message: str | None,
+        non_name_terms: set[str],
+    ) -> list[Span]:
         fn_token = vault.latest_token_for_entity("fn")
         ln_token = vault.latest_token_for_entity("ln")
         known_first = vault.get(fn_token) if fn_token else ""
@@ -2427,6 +2769,7 @@ class PIIEngine:
         if one_word_match:
             candidate = one_word_match.group(1)
             candidate_normalized = candidate.lower()
+            normalized_value = self._normalize_text_phrase(candidate)
             if (
                 candidate_normalized not in NON_NAME_SINGLE_WORDS
                 and candidate_normalized not in NAME_PREFIX_EXCLUSIONS
@@ -2435,10 +2778,28 @@ class PIIEngine:
                 and candidate_normalized not in GEO_DIRECTION_WORDS
                 and candidate_normalized not in GEO_REGION_ABBREVIATIONS
                 and not self._contains_phrase([candidate_normalized], GEO_REGION_PHRASES)
-                and self._normalize_text_phrase(candidate) not in non_name_terms
-                and self._is_similar_name_token(self._normalize_text_phrase(candidate), self._normalize_text_phrase(known_last))
+                and normalized_value not in non_name_terms
             ):
-                return [Span(one_word_match.start(1), one_word_match.end(1), "ln", candidate, prefer_latest=True)]
+                if self._is_similar_name_token(normalized_value, self._normalize_text_phrase(known_last)):
+                    return [Span(one_word_match.start(1), one_word_match.end(1), "ln", candidate, prefer_latest=True)]
+                if (
+                    len(candidate) > 1
+                    and candidate[0].isupper()
+                    and normalized_value != self._normalize_text_phrase(known_first)
+                    and previous_assistant_message
+                ):
+                    prompt = " ".join(previous_assistant_message.casefold().split())
+                    known_names = (
+                        f"{fn_token} {ln_token}",
+                        " ".join(f"{known_first} {known_last}".casefold().split()),
+                    )
+                    for known_name in known_names:
+                        greeting = f"thanks, {known_name}"
+                        if prompt.startswith(greeting) and CONFIRMED_NAME_PHONE_FOLLOWUP_RE.fullmatch(
+                            prompt, len(greeting),
+                        ):
+                            # Keep the previously confirmed surname binding intact.
+                            return [Span(one_word_match.start(1), one_word_match.end(1), "ln", candidate)]
 
         negative_tail_match = re.match(rf"^\s*({NAME_WORD_PATTERN})\b(?P<tail>.+)$", text, flags=re.UNICODE)
         if negative_tail_match and NAME_CORRECTION_NEGATIVE_CONTACT_TAIL_RE.match(negative_tail_match.group("tail")):
@@ -2727,6 +3088,9 @@ class PIIEngine:
         for match in PHONE_RE.finditer(text):
             spans.append(Span(match.start(), match.end(), "ph", match.group(0)))
 
+        for match in WHATSAPP_BRAZIL_MOBILE_RE.finditer(text):
+            spans.append(Span(match.start("number"), match.end("number"), "ph", match["number"]))
+
         return spans
 
     def _detect_prompted_spaced_email_spans(
@@ -2736,6 +3100,12 @@ class PIIEngine:
     ) -> list[Span]:
         if not self._assistant_requests_email_contact(previous_assistant_message):
             return []
+
+        domain_gap = PROMPTED_EMAIL_DOMAIN_GAP_RE.fullmatch(text)
+        if domain_gap:
+            start, end = domain_gap.span("email")
+            value = f"{domain_gap['local']}@{domain_gap['domain']}"
+            return [Span(start, end, "em", value)]
 
         spans: list[Span] = []
         for match in EMAIL_RE.finditer(text):
@@ -2775,6 +3145,11 @@ class PIIEngine:
         if not self._assistant_requests_phone_contact(previous_assistant_message):
             return []
 
+        en_dash_match = PROMPTED_EN_DASH_PHONE_RE.fullmatch(text)
+        if en_dash_match:
+            start, end = en_dash_match.span("number")
+            return [Span(start, end, "ph", en_dash_match["number"])]
+
         spans: list[Span] = []
         for match in PROMPTED_UNUSUAL_PHONE_RE.finditer(text):
             digits = re.sub(r"\D", "", match.group(0))
@@ -2782,95 +3157,6 @@ class PIIEngine:
                 continue
             normalized = f"{digits[:3]}-{digits[3:6]}-{digits[6:]}"
             spans.append(Span(match.start(), match.end(), "ph", normalized))
-        return spans
-
-    def _detect_email_phone_spans_presidio(self, text: str) -> list[Span]:
-        if self._presidio_analyzer is None:
-            return []
-
-        try:
-            results = self._presidio_analyzer.analyze(
-                text=text,
-                entities=tuple(PRESIDIO_ENTITY_MAP.keys()),
-                language="en",
-            )
-        except Exception as exc:  # pragma: no cover - depends on runtime deps
-            LOGGER.info("Presidio analyze failed; regex fallback remains active: %s", exc)
-            return []
-
-        spans: list[Span] = []
-        for result in results:
-            entity_type = getattr(result, "entity_type", "")
-            entity_key = PRESIDIO_ENTITY_MAP.get(entity_type)
-            if not entity_key:
-                continue
-
-            start = int(getattr(result, "start", -1))
-            end = int(getattr(result, "end", -1))
-            if start < 0 or end <= start or end > len(text):
-                continue
-
-            spans.append(Span(start=start, end=end, entity_key=entity_key, value=text[start:end]))
-
-        return spans
-
-    def _detect_name_spans_gliner(
-        self,
-        text: str,
-        assistant_requests_name: bool,
-        non_name_terms: set[str],
-    ) -> list[Span]:
-        if self._gliner_model_handle is None:
-            return []
-
-        try:
-            predictions = self._gliner_model_handle.predict_entities(
-                text,
-                labels=list(self._gliner_labels),
-                threshold=self._gliner_threshold,
-            )
-        except TypeError:
-            predictions = self._gliner_model_handle.predict_entities(text, labels=list(self._gliner_labels))
-        except Exception as exc:  # pragma: no cover - depends on runtime deps
-            LOGGER.info("GLiNER predict failed; heuristic fallback remains active: %s", exc)
-            return []
-
-        spans: list[Span] = []
-        for prediction in predictions or []:
-            label = str(self._prediction_field(prediction, "label") or "").lower()
-            if not self._is_name_label(label):
-                continue
-
-            start = self._prediction_field(prediction, "start")
-            end = self._prediction_field(prediction, "end")
-
-            if start is None or end is None:
-                text_chunk = str(self._prediction_field(prediction, "text") or "")
-                located = self._locate_text_span(text, text_chunk, spans)
-                if not located:
-                    continue
-                start, end = located
-
-            try:
-                start_i = int(start)
-                end_i = int(end)
-            except (TypeError, ValueError):
-                continue
-
-            if start_i < 0 or end_i <= start_i or end_i > len(text):
-                continue
-
-            value, keep_chars = self._trim_trailing_name_noise(text[start_i:end_i])
-            if self._is_plausible_name_span(
-                value,
-                text,
-                start_i,
-                start_i + keep_chars,
-                assistant_requests_name=assistant_requests_name,
-                non_name_terms=non_name_terms,
-            ):
-                spans.append(Span(start_i, start_i + keep_chars, "name", value))
-
         return spans
 
     def _detect_name_spans_heuristic(
@@ -2946,6 +3232,16 @@ class PIIEngine:
                 continue
             spans.append(Span(match.start("name"), match.end("name"), "fn", value))
 
+        here_intro = CASUAL_HERE_NAME_INTRO_RE.fullmatch(text)
+        if here_intro:
+            value = here_intro["name"]
+            if (
+                value[0].isupper()
+                and not self._is_blocked_name_token(value.lower())
+                and self._normalize_text_phrase(value) not in non_name_terms
+            ):
+                spans.append(Span(here_intro.start("name"), here_intro.end("name"), "fn", value))
+
         for match in COORDINATED_FULL_NAMES_RE.finditer(text):
             context_before = text[max(0, match.start() - 70) : match.start()].lower()
             if not any(cue in context_before for cue in COORDINATED_NAME_CONTEXT_CUES):
@@ -3004,36 +3300,6 @@ class PIIEngine:
                 spans.append(Span(start, end, "name", clean))
 
         return spans
-
-    @staticmethod
-    def _prediction_field(prediction: Any, key: str) -> Any:
-        if isinstance(prediction, dict):
-            return prediction.get(key)
-        return getattr(prediction, key, None)
-
-    @staticmethod
-    def _is_name_label(label: str) -> bool:
-        if not label:
-            return False
-        return "name" in label or "person" in label
-
-    @staticmethod
-    def _locate_text_span(text: str, chunk: str, existing_spans: list[Span]) -> tuple[int, int] | None:
-        if not chunk:
-            return None
-
-        search_start = 0
-        while True:
-            idx = text.find(chunk, search_start)
-            if idx < 0:
-                return None
-
-            end = idx + len(chunk)
-            has_overlap = any(max(idx, span.start) < min(end, span.end) for span in existing_spans)
-            if not has_overlap:
-                return idx, end
-
-            search_start = idx + 1
 
     @staticmethod
     def _is_plausible_name_span(
@@ -3297,6 +3563,9 @@ class PIIEngine:
         ):
             return True
 
+        if is_registered_suffixed_term(normalized_text, non_name_terms):
+            return True
+
         if assistant_name_request_type is not None:
             return False
 
@@ -3316,6 +3585,12 @@ class PIIEngine:
 
         if EMAIL_RE.search(text) or PHONE_RE.search(text):
             return False
+
+        region, _, ending = normalized_text.rpartition(" ")
+        if ending == "beyond":
+            region = region.removesuffix(" and")
+            if " " in region and region in GEO_REGION_PHRASES:
+                return True
 
         words = re.findall(NAME_WORD_PATTERN, text, flags=re.UNICODE)
         if not words or len(words) > 5:
@@ -3342,11 +3617,30 @@ class PIIEngine:
         if is_location_context:
             # In location prompts, short 2-4 word replies are usually place names.
             if 2 <= len(words) <= 4:
-                return True
+                return is_plan_context or not self._is_name_in_community_manager_contact_reply(
+                    words, lower_words, previous_assistant_message,
+                )
             if len(words) == 1 and (lower_words[0] in GEO_REGION_ABBREVIATIONS or lower_words[0] in GEO_REGION_PHRASES):
                 return True
 
         return False
+
+    @staticmethod
+    def _is_name_in_community_manager_contact_reply(
+        words: list[str], lower_words: list[str], previous_assistant_message: str | None,
+    ) -> bool:
+        if (
+            len(words) != 3
+            or not all(word[0].isupper() for word in words)
+            or any(word in FLOOR_PLAN_CODE_TOKENS for word in lower_words)
+        ):
+            return False
+        prompt = re.sub(r"\s+", " ", (previous_assistant_message or "").strip().lower())
+        remaining_prompt, staff_mentions = COMMUNITY_MANAGER_CONTACT_OFFER_RE.subn(" ", prompt)
+        if not staff_mentions or any(cue in remaining_prompt for cue in ASSISTANT_LOCATION_CONTEXT_CUES):
+            return False
+        # Keep the ordinary name parser and its non-name checks responsible for the final spans.
+        return corroborates_name_pair(words[0], words[2]) or is_known_given_name(words[1])
 
     @staticmethod
     def _looks_like_repeated_place_reply(
@@ -3595,6 +3889,7 @@ class PIIEngine:
 
     @staticmethod
     def _trim_trailing_name_noise(value: str) -> tuple[str, int]:
+        value = NAME_ADDITIVE_TOO_RE.split(value, maxsplit=1)[0]
         token_matches = list(re.finditer(r"[A-Za-z][A-Za-z'\-]*", value))
         if not token_matches:
             return "", 0
@@ -3610,6 +3905,7 @@ class PIIEngine:
 
     @staticmethod
     def _extract_name_intro_candidate(value: str) -> tuple[str, int]:
+        value = NAME_ADDITIVE_TOO_RE.split(value, maxsplit=1)[0]
         token_matches = list(re.finditer(r"[A-Za-z][A-Za-z'\-]*", value))
         if not token_matches:
             return "", 0

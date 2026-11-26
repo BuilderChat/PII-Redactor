@@ -23,7 +23,7 @@ def test_redact_and_rehydrate_roundtrip() -> None:
 
 
 def test_opening_greeting_context_is_not_redacted_as_user_name() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
 
     text = (
@@ -41,7 +41,7 @@ def test_opening_greeting_context_is_not_redacted_as_user_name() -> None:
 
 
 def test_user_name_outside_opening_greeting_context_is_still_redacted() -> None:
-    engine = PIIEngine(use_presidio=False, use_gliner=False)
+    engine = PIIEngine()
     vault = PIIVault()
 
     text = (

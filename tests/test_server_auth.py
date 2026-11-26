@@ -12,8 +12,6 @@ _AUTH_ENV_KEYS = (
     "PII_REDACTOR_API_KEY",
     "PII_REDACTOR_API_KEY_SHA256",
     "PII_REDACTOR_REQUIRE_API_KEY",
-    "PII_REDACTOR_USE_PRESIDIO",
-    "PII_REDACTOR_USE_GLINER",
     "PII_REDACTOR_PERSISTENCE_MODE",
     "PII_REDACTOR_REQUIRE_PERSISTENCE",
     "PII_REDACTOR_PERSISTENCE_RECOVERY_COOLDOWN_SECONDS",
@@ -29,8 +27,6 @@ def _load_server(monkeypatch, **env: str):
 
     defaults = {
         "PII_REDACTOR_LOAD_DOTENV": "false",
-        "PII_REDACTOR_USE_PRESIDIO": "false",
-        "PII_REDACTOR_USE_GLINER": "false",
         "PII_REDACTOR_PERSISTENCE_MODE": "none",
         "PII_REDACTOR_REQUIRE_PERSISTENCE": "false",
     }
@@ -75,16 +71,32 @@ def test_api_key_guard_rejects_invalid_and_accepts_valid_key(monkeypatch) -> Non
     server._validate_api_key("unit-test-key")
 
 
+def test_health_reports_heuristic_mode_with_legacy_detector_flags(monkeypatch) -> None:
+    server = _load_server(
+        monkeypatch,
+        PII_REDACTOR_REQUIRE_API_KEY="false",
+        PII_REDACTOR_USE_GLINER="true",
+        PII_REDACTOR_REQUIRE_GLINER="true",
+        PII_REDACTOR_USE_PRESIDIO="true",
+        PII_REDACTOR_REQUIRE_PRESIDIO="true",
+    )
+
+    response = server.health().model_dump()
+
+    assert response["status"] == "ok"
+    assert response["name_detection_mode"] == "heuristic"
+    assert response["persistence_status"] == "disabled"
+    assert {
+        "gliner_enabled", "presidio_enabled", "require_gliner", "require_presidio", "gliner_model"
+    }.isdisjoint(response)
+
+
 def test_health_reports_degraded_persistence_details(monkeypatch) -> None:
     server = _load_server(monkeypatch, PII_REDACTOR_REQUIRE_API_KEY="false")
 
     class _FakeMiddleware:
         active_sessions = 2
-        detector_status = {
-            "presidio_enabled": True,
-            "gliner_enabled": True,
-            "name_detection_mode": "gliner",
-            "gliner_model": "urchade/gliner_multi_pii-v1",
+        runtime_status = {
             "persistence_enabled": True,
             "persistence_mode": "internal:supabase",
             "persistence_status": "blocking",

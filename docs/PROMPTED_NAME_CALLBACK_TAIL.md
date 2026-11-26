@@ -75,7 +75,7 @@ image probe checks engine behavior without pytest, database access or sends:
 docker exec -i -w /app pii-redactor-dev python - <<'PY'
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
-engine = PIIEngine(use_presidio=False, use_gliner=False)
+engine = PIIEngine()
 prompt = "What's your first name so I can get this scheduled for your clients?"
 tail = ' please have someone reach out to me'
 result = engine.redact('Avery Doyon' + tail, PIIVault(), previous_assistant_message=prompt)
