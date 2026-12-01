@@ -216,6 +216,17 @@ CASUAL_IM_NAME_INTRO_RE = re.compile(
 CASUAL_HERE_NAME_INTRO_RE = re.compile(
     rf"^\s*(?i:hi|hello|hey),\s*(?P<name>{NAME_WORD_PATTERN})\s+(?i:here)\s*[.!]?\s*$"
 )
+OPENING_GREETING_PATTERN = r"(?:hi|hello|hey)(?:[,.!][ \t]*|[ \t]+)"
+OPENING_NAME_PATTERN = rf"(?P<name>{NAME_WORD_PATTERN}(?:[ \t]+{NAME_WORD_PATTERN})?)"
+OPENING_NAME_BOUNDARY = r"(?=[ \t]*(?:[.!?,](?:\s|$)|[\r\n]|$))"
+OPENING_IM_NAME_RE = re.compile(
+    rf"\A\s*(?:{OPENING_GREETING_PATTERN})?(?:i['’]m|i am)[ \t]+{OPENING_NAME_PATTERN}{OPENING_NAME_BOUNDARY}",
+    re.IGNORECASE,
+)
+OPENING_ITS_HERE_NAME_RE = re.compile(
+    rf"\A\s*{OPENING_GREETING_PATTERN}it['’]s[ \t]+{OPENING_NAME_PATTERN}[ \t]+here{OPENING_NAME_BOUNDARY}",
+    re.IGNORECASE,
+)
 NAME_REPLY_RE = re.compile(r"^\s*[A-Z][A-Za-z'\-]*(?:\s+[A-Z][A-Za-z'\-]*){0,4}[.!?]?\s*$")
 PROMPTED_APOLOGY_NAME_RE = re.compile(
     rf"^\s*sorry\s*[.,!]\s+(?P<name>{NAME_WORD_PATTERN}(?:\s+{NAME_WORD_PATTERN})?)\s*[.!?]?\s*$",
@@ -1346,6 +1357,7 @@ class PIIEngine:
         spans.extend(spaced_email_spans)
         spans.extend(self._detect_prompted_unusual_phone_spans(text, previous_assistant_message))
         inferred_start = len(spans)
+        spans.extend(self._detect_opening_name_spans(text, runtime_non_name_terms))
         third_party_spans = self._detect_third_party_name_spans(
             text, previous_assistant_message, runtime_non_name_terms, third_party_question=third_party_question,
         )
@@ -3158,6 +3170,29 @@ class PIIEngine:
             normalized = f"{digits[:3]}-{digits[3:6]}-{digits[6:]}"
             spans.append(Span(match.start(), match.end(), "ph", normalized))
         return spans
+
+    def _detect_opening_name_spans(self, text: str, non_name_terms: set[str]) -> list[Span]:
+        match = OPENING_IM_NAME_RE.match(text) or OPENING_ITS_HERE_NAME_RE.match(text)
+        if not match:
+            return []
+
+        value = match["name"]
+        parts = value.split()
+        normalized = [self._normalize_text_phrase(part) for part in parts]
+        if (
+            not all(part[0].isupper() for part in parts)
+            or any(self._is_blocked_name_token(part) or part in WEAK_NAME_INTRO_NON_NAME_STARTS
+                   or part in non_name_terms for part in normalized)
+            or self._normalize_text_phrase(value) in non_name_terms
+            or self._looks_like_geo_non_name_phrase(normalized, non_name_terms)
+            or self._looks_like_location_non_name_phrase(normalized, non_name_terms)
+        ):
+            return []
+        if len(parts) == 1 and is_known_given_name(value):
+            return [Span(*match.span("name"), "fn", value)]
+        if len(parts) == 2 and corroborates_name_pair(*parts):
+            return [Span(*match.span("name"), "name", value)]
+        return []
 
     def _detect_name_spans_heuristic(
         self,

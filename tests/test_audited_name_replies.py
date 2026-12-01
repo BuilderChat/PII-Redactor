@@ -4,6 +4,40 @@ from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
 
 
+@pytest.mark.parametrize(("text", "expected", "bindings"), [
+    ("Hi, I’m Barbara! I’m looking for work.", "Hi, I’m <fn_1>! I’m looking for work.", {"<fn_1>": "Barbara"}),
+    ("I'm Avery.", "I'm <fn_1>.", {"<fn_1>": "Avery"}),
+    ("I’m Avery Morgan\nCan you help?", "I’m <fn_1> <ln_1>\nCan you help?", {"<fn_1>": "Avery", "<ln_1>": "Morgan"}),
+    ("my name is barbara!", "my name is <fn_1>!", {"<fn_1>": "barbara"}),
+    ("Hey, it's Avery here. Can you help?", "Hey, it's <fn_1> here. Can you help?", {"<fn_1>": "Avery"}),
+    ("Hey, it’s Avery here!", "Hey, it’s <fn_1> here!", {"<fn_1>": "Avery"}),
+])
+def test_opening_self_identification(text, expected, bindings):
+    engine, vault = PIIEngine(), PIIVault()
+    result = engine.redact(text, vault)
+
+    assert result.redacted_text == expected
+    assert result.replacements == bindings
+    assert engine.rehydrate(result.redacted_text, vault).clean_text == text
+
+
+@pytest.mark.parametrize("text", [
+    "Hi, I’m looking for work.",
+    "Hello, I’m Interested! Can you help?",
+    "Hi, I’m Barbara.com",
+    "Hi, I’m New Jersey!",
+    "I'm looking to see Avery!",
+    "Hey, it's Cypress II here!",
+    "Hey, it’s Weston here!",
+    "Hey, it’s Avery here to see a new plan.",
+])
+def test_opening_self_identification_preserves_prose_and_scoped_terms(text):
+    result = PIIEngine().redact(text, PIIVault(), non_name_allowlist=["Weston", "Cypress II"])
+
+    assert result.redacted_text == text
+    assert result.replacements == {}
+
+
 @pytest.mark.parametrize(("field", "text", "expected"), [
     ("last", "Doyon thank you", "<ln_1> thank you"),
     (

@@ -63,6 +63,11 @@ A standalone multi-word region followed by `Beyond` or `and Beyond` stays
 visible without a scoped allowlist. Direct name prompts and explicit
 self-identification still use the name parser.
 
+At the start of a visitor message, straight and curly `I'm` and `Hey, it's
+... here` openers can identify a capitalized name at a sentence boundary.
+These weaker cues require name-gazetteer evidence and honor scoped non-name
+terms. `My name is` continues through the explicit introduction parser.
+
 Name suffixes (2026-11-26 source): the two-person reply parser includes a
 recognized suffix in the surname token. A scoped non-name entry such as a
 registered floor plan stays visible when the whole label matches or its base
