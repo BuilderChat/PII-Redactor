@@ -54,6 +54,21 @@ bound surname can supply an additional surname component. The existing binding
 keeps its original value. A delayed standalone surname after a phone prompt can
 use an existing pending surname field. The phone prompt alone adds no evidence.
 
+Prompted given-name choices can use `and`, `or`, `&`, `+`, or `/`, with an
+optional shared surname. A direct first-name clarification can supersede a
+surname token for the same value on the current reply while preserving the
+prior vault binding. Scoped non-name terms still apply.
+
+Prompted full-name replies support a short `I go by` suffix. Explicit middle
+name clauses support a following `Call me` preference. A preferred name that
+matches the middle name reuses the middle-name binding, and a distinct alias
+uses the existing first-name token convention. These rules do not infer a
+preferred name from generic callback prose.
+
+Short Portuguese channel choices such as `Por WhatsApp` stay visible after a
+contact-channel question, including when a prior turn incorrectly registered
+one of the words as a name. Contact values still use the usual detectors.
+
 Community manager contact offers can supply context for a corroborated
 three-part name when the job title is the only location cue. The existing
 name parser still validates the reply. Location and plan questions, scoped
@@ -63,8 +78,8 @@ A standalone multi-word region followed by `Beyond` or `and Beyond` stays
 visible without a scoped allowlist. Direct name prompts and explicit
 self-identification still use the name parser.
 
-At the start of a visitor message, straight and curly `I'm` and `Hey, it's
-... here` openers can identify a capitalized name at a sentence boundary.
+At the start of a visitor message, straight and curly `I'm`, `Hey, it's
+... here`, and `Hi, ... here` openers can identify a capitalized name at a sentence boundary.
 These weaker cues require name-gazetteer evidence and honor scoped non-name
 terms. `My name is` continues through the explicit introduction parser.
 
@@ -83,12 +98,35 @@ scoped non-name terms. Their contact anchors accept a raw contact value or
 an existing token bound in the same vault. Mailing lines supply context
 only, and the detector preserves the address and affiliation text.
 
+A follow-up offer by text, phone, or email can anchor a compact reply with a
+corroborated name and contact details. The reply can start with a short courtesy
+phrase. A contact placeholder normally needs a binding in the same conversation
+vault. After the offer, a courtesy-prefixed name followed by a single unbound
+phone placeholder can still supply the corroborated name. The placeholder stays
+as written without a new phone binding. Scoped non-name terms stay visible.
+
+The general phone scan treats explicit dollar amounts and comma-grouped amounts
+after a budget label as boundaries. It also recognizes space-grouped amounts
+when a phone follows a currency marker or budget amount. It scans both sides
+so digits from the price cannot become part of a neighboring phone token.
+It recognizes `+52` with ten national digits, including Mexican 2-4-4 and 3-3-4
+groupings. Bare compact `52`-prefixed numbers need a phone label, a direct phone
+question, or an existing vault binding. The scan preserves compact 12-digit
+values following a property ID, listing ID, or MLS label.
+
 Prompted name reply update (2026-11-25 source): the Redactor handles a surname
-introduced after a thank-you, a corroborated first name followed by thanks,
+introduced after a thank-you, a corroborated first name before or after a short
+thank-you in response to a first-name question,
 and a two-part name followed by a bounded lot-inventory request. A first
 name before a spaced email uses the email span already accepted by the
 contact detector. These rules preserve the follow-up text and existing
 scoped non-name terms.
+
+First- and full-name questions preserve an exact scoped property reply. Short
+scheduling replies such as `Tomorrow, please` stay visible after surname
+questions. Prompted personal suffixes stay with the surname. Explicit client
+names use third-party tokens. Compact contact replies can include a short phone
+label, and a courtesy prefix can support a known lowercase given name.
 
 Email detection update (2026-11-25 source): after an assistant email request
 or acknowledgement, the Redactor accepts a bounded email reply with

@@ -2,6 +2,136 @@ import pytest
 
 from src.pii_engine import PIIEngine
 from src.pii_vault import PIIVault
+from src.transcript_replay import TranscriptTurn, replay_transcript
+
+
+@pytest.mark.parametrize("prior_binding", [False, True])
+def test_contact_method_choice_keeps_channel_words_out_of_name_bindings(prior_binding):
+    engine, vault = PIIEngine(), PIIVault()
+    if prior_binding:
+        vault.register("fn", "Por")
+        vault.register("ln", "WhatsApp")
+    initial_bindings = vault.items()
+    for text, prompt in (
+        ("\nPor WhatsApp", "Quer que a equipe envie mais fotos por e-mail ou texto?"),
+        ("\nVamos então por emqil", "Prefere que eles sigam só pelo e-mail <em_1>?"),
+    ):
+        result = engine.redact(text, vault, previous_assistant_message=prompt)
+        assert result.redacted_text == text
+        assert not result.replacements
+    assert vault.items() == initial_bindings
+
+
+@pytest.mark.parametrize("separator", [" -- ", " — ", ", ", ". "])
+def test_full_name_then_repeated_preferred_name_keeps_middle_role(separator):
+    engine, vault = PIIEngine(), PIIVault()
+    text = f"Avery Morgan Whitcombe{separator}I go by Morgan"
+    result = engine.redact(text, vault, previous_assistant_message="What's your first name?")
+
+    assert result.redacted_text == f"<fn_1> <mn1_1> <ln_1>{separator}I go by <mn1_1>"
+    assert result.replacements == {"<fn_1>": "Avery", "<mn1_1>": "Morgan", "<ln_1>": "Whitcombe"}
+    assert engine.rehydrate(result.redacted_text, vault).clean_text == text
+
+
+def test_middle_and_preferred_name_followup_reuses_the_middle_binding():
+    result = replay_transcript([
+        TranscriptTurn("assistant", "What's your first name for the team?"),
+        TranscriptTurn("user", "Avery Morgan Whitcombe -- I go by Morgan"),
+        TranscriptTurn("assistant", "I have your last name. Which first name should the team use?"),
+        TranscriptTurn("user", "<fn_1> is my first name. Morgan is my middle name. Call me Morgan"),
+    ], engine=PIIEngine())
+
+    assert result.user_turns[0].redacted_text == "<fn_1> <mn1_1> <ln_1> -- I go by <mn1_1>"
+    assert result.user_turns[1].redacted_text == "<fn_1> is my first name. <mn1_1> is my middle name. Call me <mn1_1>"
+    assert result.token_to_value == {"<fn_1>": "Avery", "<mn1_1>": "Morgan", "<ln_1>": "Whitcombe"}
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("My middle name is Morgan. Call me Sam.", "My middle name is <mn1_1>. Call me <fn_1>."),
+    ("Morgan is my middle name. Call me tomorrow.", "<mn1_1> is my middle name. Call me tomorrow."),
+    ("Call me tomorrow.", "Call me tomorrow."),
+    ("My middle name is Weston. Call me Weston.", "My middle name is Weston. Call me Weston."),
+])
+def test_explicit_middle_name_keeps_callback_prose_and_scoped_terms_visible(text, expected):
+    result = PIIEngine().redact(text, PIIVault(), non_name_allowlist=["Weston"])
+    assert result.redacted_text == expected
+
+
+def test_contact_method_choice_does_not_suppress_a_real_name_or_phone():
+    engine = PIIEngine()
+    prompt = "Should the team follow up by email or text?"
+    name = engine.redact("My name is Avery Morgan.", PIIVault(), previous_assistant_message=prompt)
+    phone = engine.redact("Por WhatsApp: 587-555-0142", PIIVault(), previous_assistant_message=prompt)
+
+    assert name.redacted_text == "My name is <fn_1> <ln_1>."
+    assert phone.redacted_text == "Por WhatsApp: <ph_1>"
+
+
+@pytest.mark.parametrize("separator", [" or ", " and ", " & ", " + ", "/", " / "])
+def test_name_choices_in_a_contact_reply_preserve_the_separator(separator):
+    text = f"Avery{separator}Maya Whitcombe"
+    result = PIIEngine().redact(text, PIIVault(), previous_assistant_message="What's your first name?")
+    assert result.redacted_text == f"<fn_1>{separator}<fn_2> <ln_1>"
+    assert result.replacements == {"<fn_1>": "Avery", "<fn_2>": "Maya", "<ln_1>": "Whitcombe"}
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Maya", "<fn_1>"),
+    ("Maya.", "<fn_1>."),
+    ("Please use Maya.", "Please use <fn_1>."),
+    ("Either one", "Either one"),
+    ("No thanks", "No thanks"),
+    ("Weston", "Weston"),
+    ("Cypress II", "Cypress II"),
+])
+def test_first_name_choice_overrides_old_surname_without_rewriting_it(text, expected):
+    vault = PIIVault()
+    vault.register("ln", "Maya")
+    engine = PIIEngine()
+    result = engine.redact(
+        text, vault,
+        previous_assistant_message="Which name should the team use: Avery or Maya? I'll note Whitcombe as your last name.",
+        non_name_allowlist=["Weston", "Cypress II"],
+    )
+    assert result.redacted_text == expected
+    assert engine.rehydrate("<ln_1>", vault).clean_text == "Maya"
+
+
+def test_bare_choice_has_no_assumed_surname_and_requires_name_context():
+    engine = PIIEngine()
+    assert engine.redact("Avery/Maya", PIIVault()).redacted_text == "Avery/Maya"
+    assert engine.redact(
+        "Avery/Maya", PIIVault(), previous_assistant_message="What's your first name?",
+    ).redacted_text == "<fn_1>/<fn_2>"
+
+
+def test_shared_surname_choice_accepts_a_less_common_given_name():
+    engine, vault = PIIEngine(), PIIVault()
+    prompt = "What's your first name?"
+    original = "Avery or Zzavriel Whitcombe"
+    assert engine.redact(original, vault, previous_assistant_message=prompt).redacted_text == "<fn_1> or <fn_2> <ln_1>"
+    assert engine.redact("Please use Zzavriel.", vault, previous_assistant_message=prompt).redacted_text == "Please use <fn_2>."
+    assert engine.redact("Avery or Zzavriel", PIIVault(), previous_assistant_message=prompt).redacted_text == "Avery or Zzavriel"
+
+
+def test_actual_surname_request_can_follow_a_first_name_clarification():
+    prompt = "Which first name should I use for you? What's your last name?"
+    assert PIIEngine()._assistant_name_request_type(prompt) == "full"
+
+
+def test_project_naming_question_is_not_a_first_name_clarification():
+    result = PIIEngine().redact(
+        "Maya", PIIVault(), previous_assistant_message="Which name should the team use for the development?",
+    )
+    assert result.redacted_text == "Maya"
+
+
+def test_polite_name_choice_question_keeps_the_first_name_role():
+    result = PIIEngine().redact(
+        "Maya", PIIVault(),
+        previous_assistant_message="Which name would you like me to use? I'll note Whitcombe as your last name.",
+    )
+    assert result.redacted_text == "<fn_1>"
 
 
 @pytest.mark.parametrize(("text", "expected", "bindings"), [

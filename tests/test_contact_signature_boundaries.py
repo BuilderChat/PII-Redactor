@@ -9,6 +9,87 @@ CONTACT_PROMPT = "What’s the best way to reach you, email or phone?"
 PHONE = "202-555-0143"
 EMAIL = "help@example.com"
 ADDRESS = "123 Mockingbird Way, Example City, TX"
+FOLLOWUP_OFFER = "Would you like the team to confirm the timeline by text or email?"
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    (f"please Avery Quenby {PHONE}", "please <fn_1> <ln_1> <ph_1>"),
+    (f"Yes, please. Avery Quenby: {PHONE}", "Yes, please. <fn_1> <ln_1>: <ph_1>"),
+    (f"Thanks, Avery Quenby: {PHONE}", "Thanks, <fn_1> <ln_1>: <ph_1>"),
+    (f"Thanks, avery quenby {PHONE}", "Thanks, <fn_1> <ln_1> <ph_1>"),
+    (f"Please Avery Quenby and my number is {PHONE}", "Please <fn_1> <ln_1> and my number is <ph_1>"),
+    (f"Please Grand Prairie and my number is {PHONE}", "Please Grand Prairie and my number is <ph_1>"),
+    (f"Please avery estates {PHONE}", "Please avery estates <ph_1>"),
+    (f"Thank you! Avery Quenby: {PHONE}", "Thank you! <fn_1> <ln_1>: <ph_1>"),
+    (f"Please\nAvery Quenby\n{PHONE}", "Please\n<fn_1> <ln_1>\n<ph_1>"),
+    (f"{PHONE} — Avery Quenby", "<ph_1> — <fn_1> <ln_1>"),
+    (f"please Avery Quenby {EMAIL}", "please <fn_1> <ln_1> <em_1>"),
+    (f"please Avery Quenby, {PHONE}, {EMAIL}", "please <fn_1> <ln_1>, <ph_1>, <em_1>"),
+    (f"{EMAIL}, Avery Quenby, {PHONE}", "<em_1>, <fn_1> <ln_1>, <ph_1>"),
+    (f"Name: Avery Quenby; Phone: {PHONE}; Email: {EMAIL}", "Name: <fn_1> <ln_1>; Phone: <ph_1>; Email: <em_1>"),
+    (f"Please Cypress II {PHONE}", "Please Cypress II <ph_1>"),
+    (f"Please Avery Estates {PHONE}", "Please Avery Estates <ph_1>"),
+    (f"Please Grand Prairie {PHONE}", "Please Grand Prairie <ph_1>"),
+    (f"Please Maple Realty {PHONE}", "Please Maple Realty <ph_1>"),
+])
+def test_compact_contact_details_after_followup_offer(text, expected):
+    engine, vault = PIIEngine(), PIIVault()
+    result = engine.redact(text, vault, previous_assistant_message=FOLLOWUP_OFFER,
+                           non_name_allowlist=["Cypress II", "Grand Prairie"])
+    assert result.redacted_text == expected
+    assert engine.rehydrate(result.redacted_text, vault).clean_text == text
+
+
+@pytest.mark.parametrize(("text", "expected", "expected_without_binding"), [
+    ("please Avery Quenby <ph_1>", "please <fn_1> <ln_1> <ph_1>", "please <fn_1> <ln_1> <ph_1>"),
+    ("thanks, avery quenby <ph_1>", "thanks, <fn_1> <ln_1> <ph_1>", "thanks, <fn_1> <ln_1> <ph_1>"),
+    ("<ph_1> — Avery Quenby", "<ph_1> — <fn_1> <ln_1>", "<ph_1> — Avery Quenby"),
+    ("Avery Quenby <ph_1>", "<fn_1> <ln_1> <ph_1>", "Avery Quenby <ph_1>"),
+])
+def test_compact_contact_offer_handles_missing_phone_binding(text, expected, expected_without_binding):
+    engine = PIIEngine()
+    expected_names = {"<fn_1>": "avery", "<ln_1>": "quenby"} if "avery" in text else {
+        "<fn_1>": "Avery", "<ln_1>": "Quenby",
+    }
+    empty_vault = PIIVault()
+    unbound = engine.redact(text, empty_vault, previous_assistant_message=FOLLOWUP_OFFER)
+    assert unbound.redacted_text == expected_without_binding
+    assert not empty_vault.has_token("<ph_1>")
+    assert unbound.replacements == (
+        expected_names if "<fn_1>" in expected_without_binding else {}
+    )
+
+    vault = PIIVault()
+    vault.register("ph", PHONE)
+    result = engine.redact(text, vault, previous_assistant_message=FOLLOWUP_OFFER)
+    assert result.redacted_text == expected
+    assert result.replacements == expected_names
+
+
+@pytest.mark.parametrize(("prompt", "text"), [
+    (None, "please Avery Quenby <ph_1>"),
+    ("Which community are you looking in?", "please Avery Quenby <ph_1>"),
+    (FOLLOWUP_OFFER, "please Avery Quenby <em_1>"),
+    (FOLLOWUP_OFFER, "please Avery Quenby <ph_1>, <em_1>"),
+    (FOLLOWUP_OFFER, "please Avery Estates <ph_1>"),
+    (FOLLOWUP_OFFER, "please Maple Realty <ph_1>"),
+    (FOLLOWUP_OFFER, "please Grand Prairie <ph_1>"),
+    (FOLLOWUP_OFFER, "please Jordan Lake <ph_1>"),
+])
+def test_missing_phone_binding_preserves_non_name_replies(prompt, text):
+    result = PIIEngine().redact(
+        text, PIIVault(), previous_assistant_message=prompt, non_name_allowlist=["Grand Prairie", "Jordan Lake"],
+    )
+    assert result.redacted_text == text
+    assert result.replacements == {}
+
+
+def test_compact_polite_reply_keeps_a_scoped_non_name_and_requires_a_contact_offer():
+    text = f"please Avery Quenby {PHONE}"
+    expected = "please Avery Quenby <ph_1>"
+    assert PIIEngine().redact(text, PIIVault()).redacted_text == expected
+    assert PIIEngine().redact(text, PIIVault(), previous_assistant_message=FOLLOWUP_OFFER,
+                            non_name_allowlist=["Avery Quenby"]).redacted_text == expected
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,15 @@ from src.schemas import AuditReplacementEvidence, replacement_entity
 from src.transcript_replay import TranscriptTurn, replay_transcript
 
 
+def test_explicit_client_name_keeps_the_third_party_role():
+    engine = PIIEngine()
+    result = engine.redact("My client is Avery Quenby.", PIIVault(),
+                           previous_assistant_message="What's your first name?")
+    assert result.redacted_text == "My client is <pn_1> <pn_2>."
+    assert result.replacements == {"<pn_1>": "Avery", "<pn_2>": "Quenby"}
+    assert engine.redact("My client is Maple Realty.", PIIVault()).redacted_text == "My client is Maple Realty."
+
+
 def test_appraiser_clients_use_separate_tokens_even_when_visitor_shares_a_name():
     engine = PIIEngine()
     vault = PIIVault()

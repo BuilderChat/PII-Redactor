@@ -85,6 +85,13 @@ def test_casual_greeting_im_intro_redacts_first_name_only() -> None:
     assert _redact("hi hi hi im ken how are you") == "hi hi hi im <fn_1> how are you"
 
 
+def test_greeting_name_here_allows_a_sentence_tail_and_preserves_property_labels() -> None:
+    assert _redact("Hi, Barbara here. I'm looking for work.") == "Hi, <fn_1> here. I'm looking for work."
+    assert _redact("Hi, Austin here. I'm looking at homes.", non_name_allowlist=["Austin"]) == (
+        "Hi, Austin here. I'm looking at homes."
+    )
+
+
 def test_explicit_name_intro_stops_before_question_tail() -> None:
     text = "hi my name is jon how are you"
     assert _redact(text) == "hi my name is <fn_1> how are you"

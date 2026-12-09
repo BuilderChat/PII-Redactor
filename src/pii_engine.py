@@ -18,8 +18,50 @@ from .pii_vault import PIIVault
 LOGGER = logging.getLogger(__name__)
 
 EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
-PHONE_RE = re.compile(
-    r"(?<!\w)(?:\+?\d{1,3}[\s./\-+]*)?(?:\(?\d{3}\)?[\s./\-+]*)\d{3}[\s./\-+]*\d{4}(?!\w)"
+PHONE_NUMBER_END = r"(?![\w–—-]|[.,][0-9])"
+MEXICO_PHONE_SEPARATOR = r"[ \t]*[-.]?[ \t]*"
+MEXICO_LOCAL_PHONE = (
+    rf"(?:[2-9][0-9]{{9}}|(?:\([2-9][0-9]\)|[2-9][0-9]){MEXICO_PHONE_SEPARATOR}"
+    rf"[0-9]{{4}}{MEXICO_PHONE_SEPARATOR}[0-9]{{4}}|"
+    rf"(?:\([2-9][0-9]{{2}}\)|[2-9][0-9]{{2}}){MEXICO_PHONE_SEPARATOR}"
+    rf"[0-9]{{3}}{MEXICO_PHONE_SEPARATOR}[0-9]{{4}})"
+)
+MEXICO_COUNTRY_AND_NUMBER = rf"52{MEXICO_PHONE_SEPARATOR}{MEXICO_LOCAL_PHONE}"
+MEXICO_INTERNATIONAL_PHONE = rf"(?<![\w+])\+{MEXICO_COUNTRY_AND_NUMBER}{PHONE_NUMBER_END}"
+MEXICO_COUNTRY_PHONE_RE = re.compile(rf"\+?{MEXICO_COUNTRY_AND_NUMBER}")
+MEXICO_CONTEXT_PHONE = rf"(?:52{MEXICO_PHONE_SEPARATOR})?{MEXICO_LOCAL_PHONE}{PHONE_NUMBER_END}"
+MEXICO_PHONE_REPLY_RE = re.compile(rf"\s*(?P<number>{MEXICO_CONTEXT_PHONE})[.!?]?\s*")
+PHONE_NUMBER_QUESTION_RE = re.compile(
+    r"\b(?:your|what)[ \t]+(?:phone|mobile|cell)[ \t]+number\b[^.!?\n]{0,80}\?",
+    re.IGNORECASE,
+)
+MEXICO_LABELLED_PHONE_RE = re.compile(
+    r"\b(?:phone(?:[ \t]+number)?|mobile(?:[ \t]+number)?|whatsapp|tel[eé]fono|call me at|text me at)"
+    r"(?:[ \t]+(?:is|es)\b)?(?:[ \t]*[:=][ \t]*|[ \t]+)"
+    rf"(?P<number>{MEXICO_CONTEXT_PHONE})",
+    re.IGNORECASE,
+)
+PROPERTY_NUMBER_LABEL_RE = re.compile(
+    r"\b(?:(?:property|listing)[ \t]+(?:id|reference)|mls(?:[ \t]+(?:id|number))?)"
+    r"[ \t]*(?:[:=#][ \t]*)?$",
+    re.IGNORECASE,
+)
+PHONE_LOCAL = r"(?:\(?\d{3}\)?[\s./\-+]*)\d{3}[\s./\-+]*\d{4}(?!\w)"
+PHONE_RE = re.compile(rf"(?:{MEXICO_INTERNATIONAL_PHONE}|(?<!\w)(?:\+?\d{{1,3}}[\s./\-+]*)?{PHONE_LOCAL})")
+DOLLAR_PRICE_PREFIX = r"(?<![\w$])(?:US\$|CA\$|MX\$|C\$|\$)[ \t]*"
+BUDGET_PRICE_PREFIX = r"\bbudget(?:[ \t]+is\b)?(?:[ \t]*[:=][ \t]*|[ \t]+)"
+COMMA_GROUPED_PRICE = r"[0-9]{1,3}(?:,[0-9]{3})+"
+PRICE_SUFFIX = r"(?:\.[0-9]{1,2})?(?:[ \t]*[km])?"
+# A spaced price can end before a local number, a + country code, or a NANP 1.
+# Allowing any bare country code here could give the price's last group to the phone.
+PHONE_AFTER_SPACED_PRICE = rf"(?:{MEXICO_INTERNATIONAL_PHONE}|(?:(?:\+\d{{1,3}}|1)[ \t./\-]*)?{PHONE_LOCAL})"
+PRICE_AMOUNT_RE = re.compile(
+    rf"(?:{DOLLAR_PRICE_PREFIX}|{BUDGET_PRICE_PREFIX})[0-9]{{1,3}}(?:[ \t]+[0-9]{{3}}){{1,2}}?"
+    rf"{PRICE_SUFFIX}(?=[ \t]+{PHONE_AFTER_SPACED_PRICE})"
+    rf"|(?:{DOLLAR_PRICE_PREFIX}(?:{COMMA_GROUPED_PRICE}|[0-9]+)|{BUDGET_PRICE_PREFIX}{COMMA_GROUPED_PRICE})"
+    rf"{PRICE_SUFFIX}"
+    r"(?=$|\s|[;:!?)]|[,.](?![0-9])|[-–—][ \t]*(?:[A-Z]{1,2})?\$)",
+    re.IGNORECASE,
 )
 PROMPTED_UNUSUAL_PHONE_RE = re.compile(
     r"(?<!\d)(?P<area>[2-9]\d{2})[\s./\-]+(?P<middle>\d{4})[\s./\-]+(?P<tail>\d{3})(?!\d)"
@@ -28,7 +70,6 @@ PROMPTED_EN_DASH_PHONE_RE = re.compile(
     r"\s*(?P<number>[2-9][0-9]{2}(?:-[2-9][0-9]{2}–|–[2-9][0-9]{2}[-–])[0-9]{4})\s*"
 )
 BRAZIL_MOBILE_PATTERN = r"\+55[ \t]+[1-9][0-9][ \t]+9[0-9]{4}-[0-9]{4}"
-PHONE_NUMBER_END = r"(?![\w–—-]|[.,][0-9])"
 WHATSAPP_BRAZIL_MOBILE_RE = re.compile(
     r"\bwhatsapp(?:[ \t]+(?:é|is)\b)?(?:[ \t]*[:=][ \t]*|[ \t]+)"
     rf"(?P<number>{BRAZIL_MOBILE_PATTERN}){PHONE_NUMBER_END}",
@@ -85,8 +126,9 @@ FORMER_OWNER_SURNAME_RE = re.compile(
 )
 BOUNDED_NAME_PAIR = rf"(?P<first>{NAME_WORD_PATTERN})[ \t]+(?P<last>{NAME_WORD_PATTERN})\b"
 THIRD_PARTY_PERSON_CLAUSE_END = rf"(?:{PERSON_CLAUSE_END}|(?=[ \t]+(?:is|was|has|wants|needs|asked|would)\b))"
-NAMED_BUYER_RE = re.compile(
-    rf"\b(?:(?:my|our)\s+buyer(?:[ \t]+(?:is|named))?|the\s+buyer[ \t]+(?:is|named))[ \t]+"
+NAMED_BUYER_OR_CLIENT_RE = re.compile(
+    rf"\b(?:(?:my|our)\s+buyer(?:[ \t]+(?:is|named))?|(?:my|our|the)\s+client[ \t]+(?:is|named)"
+    rf"|the\s+buyer[ \t]+(?:is|named))[ \t]+"
     rf"{BOUNDED_NAME_PAIR}{THIRD_PARTY_PERSON_CLAUSE_END}",
     re.IGNORECASE,
 )
@@ -149,6 +191,32 @@ BROKERAGE_PHONE_SIGNOFF_RE = re.compile(
 )
 SIGNATURE_PHONE = rf"(?:{PHONE_RE.pattern}|<ph_\d+>)"
 SIGNATURE_EMAIL = rf"(?i:{EMAIL_RE.pattern}|<em_\d+>)"
+CONTACT_PROVISION_OFFER_RE = re.compile(
+    r"\b(?:would you like|do you want|want me to)\b[^.!?\n]{0,140}"
+    r"\b(?:by|via) (?:text|e-?mail|phone)\b[^.!?\n]{0,60}\?"
+    r"|\b(?:what(?:['’]s| is) your|(?:can|could|would) you (?:please )?(?:share|provide) (?:your )?)"
+    r" *(?:phone number|e-?mail(?: address)?)\s*\?",
+    re.IGNORECASE,
+)
+CONTACT_PROVISION_COURTESY_RE = re.compile(r"^\s*(?:please|thanks|thank you)\b[\s,.:;!?]+", re.IGNORECASE)
+CONTACT_PROVISION_SEPARATOR = r"[\s,;:–—-]+"
+CONTACT_PROVISION_VALUE = rf"(?:{SIGNATURE_PHONE}|{SIGNATURE_EMAIL})"
+CONTACT_PROVISION_VALUES = (
+    rf"(?P<contact>{CONTACT_PROVISION_VALUE})"
+    rf"(?:{CONTACT_PROVISION_SEPARATOR}(?P<alternate>{CONTACT_PROVISION_VALUE}))?"
+)
+CONTACT_PROVISION_PATTERNS = (
+    re.compile(rf"\s*{BOUNDED_NAME_PAIR}{CONTACT_PROVISION_SEPARATOR}{CONTACT_PROVISION_VALUES}[.!]?\s*"),
+    re.compile(rf"\s*{CONTACT_PROVISION_VALUES}{CONTACT_PROVISION_SEPARATOR}{BOUNDED_NAME_PAIR}[.!]?\s*"),
+    re.compile(
+        rf"\s*(?P<contact>{CONTACT_PROVISION_VALUE}){CONTACT_PROVISION_SEPARATOR}"
+        rf"{BOUNDED_NAME_PAIR}{CONTACT_PROVISION_SEPARATOR}(?P<alternate>{CONTACT_PROVISION_VALUE})[.!]?\s*"
+    ),
+    re.compile(
+        rf"\s*{BOUNDED_NAME_PAIR}[ \t,]+(?i:and my (?:phone )?number is)[ \t]+"
+        rf"(?P<contact>{SIGNATURE_PHONE})[.!]?\s*"
+    ),
+)
 PHONE_THEN_SIGNATURE_RE = re.compile(
     rf"^\s*(?P<contact>{SIGNATURE_PHONE})[ \t]*(?:\.{{3}}|…)[ \t]*"
     rf"{BOUNDED_NAME_PAIR}[.!?]?\s*$",
@@ -224,7 +292,7 @@ OPENING_IM_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 OPENING_ITS_HERE_NAME_RE = re.compile(
-    rf"\A\s*{OPENING_GREETING_PATTERN}it['’]s[ \t]+{OPENING_NAME_PATTERN}[ \t]+here{OPENING_NAME_BOUNDARY}",
+    rf"\A\s*{OPENING_GREETING_PATTERN}(?:it['’]s[ \t]+)?{OPENING_NAME_PATTERN}[ \t]+here{OPENING_NAME_BOUNDARY}",
     re.IGNORECASE,
 )
 NAME_REPLY_RE = re.compile(r"^\s*[A-Z][A-Za-z'\-]*(?:\s+[A-Z][A-Za-z'\-]*){0,4}[.!?]?\s*$")
@@ -318,8 +386,23 @@ PROMPTED_LAST_NAME_AFTER_THANKS_RE = re.compile(
     re.IGNORECASE,
 )
 PROMPTED_FIRST_NAME_APPRECIATION_TAIL_RE = re.compile(
-    r"^\s*[,.;!]\s+(?:thanks|thank\s+you)\s+for\b",
+    r"^(?:\s*[,.;!]\s+(?:thanks|thank\s+you)\s+for\b"
+    r"|(?:[ \t]*[,.;!]?[ \t]+)(?:thanks|thank[ \t]+you|please|works for me)[.!]?\s*$)",
     re.IGNORECASE,
+)
+PROMPTED_FIRST_NAME_COURTESY_REPLY_RE = re.compile(
+    rf"\s*(?:(?:thanks|thank[ \t]+you)[ \t]*[,.;!][ \t]+(?P<thanked>{NAME_WORD_PATTERN})"
+    rf"|please[ \t]+put[ \t]+(?P<selected>{NAME_WORD_PATTERN})[ \t]+down)[.!]?\s*",
+    re.IGNORECASE,
+)
+PROMPTED_SURNAME_SCHEDULING_REPLY_RE = re.compile(
+    r"\s*(?:(?:thanks|thank[ \t]+you)[,.!][ \t]+)?"
+    r"(?:tomorrow|later)(?:[ \t]*[,;]?[ \t]+please)?[.!?]?\s*", re.IGNORECASE,
+)
+PROMPTED_NAME_WITH_SUFFIX_RE = re.compile(
+    rf"\s*(?P<first>{NAME_WORD_PATTERN})[ \t]+(?:(?P<middle>{NAME_WORD_PATTERN})[ \t]+)?"
+    rf"(?P<surname>(?P<last>{NAME_WORD_PATTERN})(?:[ \t]*,[ \t]*|[ \t]+)(?i:{PERSON_SUFFIX_PATTERN}))"
+    r"[.!]?\s*",
 )
 PROMPTED_FULL_NAME_INVENTORY_REQUEST_TAIL_RE = re.compile(
     r"^\s+(?:request|inquiry|looking)\s+for\s+(?:all|any)\s+"
@@ -413,6 +496,21 @@ PROMPTED_NAME_ALIAS_RE = re.compile(
     rf"^\s*(?P<first>{NAME_WORD_PATTERN})\s*"
     rf"(?:\((?P<paren>{NAME_WORD_PATTERN})\)|[-–—]\s*(?:(?:short\s+for\s+|nickname\s+)(?P<dash_phrase>{NAME_WORD_PATTERN})|(?P<dash>{NAME_WORD_PATTERN})))",
     re.IGNORECASE | re.UNICODE,
+)
+PROMPTED_FULL_NAME_PREFERRED_RE = re.compile(
+    rf"\s*(?P<first>{NAME_WORD_PATTERN})(?:[ \t]+(?P<middle>{NAME_WORD_PATTERN}))?"
+    rf"[ \t]+(?P<last>{NAME_WORD_PATTERN})[ \t]*(?:[-–—]{{1,2}}|[,.])[ \t]*"
+    rf"i[ \t]+go[ \t]+by[ \t]+(?P<preferred>{NAME_WORD_PATTERN})[.!]?\s*",
+    re.IGNORECASE,
+)
+EXPLICIT_MIDDLE_NAME_RE = re.compile(
+    rf"(?:^|[.!?;\n])[ \t]*(?:my[ \t]+middle[ \t]+name[ \t]+is[ \t]+(?P<after>{NAME_WORD_PATTERN})"
+    rf"|(?P<before>{NAME_WORD_PATTERN})[ \t]+is[ \t]+my[ \t]+middle[ \t]+name)(?=[ \t]*(?:[.!?;\n]|$))",
+    re.IGNORECASE,
+)
+PREFERRED_NAME_AFTER_MIDDLE_RE = re.compile(
+    rf"[ \t]*[.!?;\n]\s*(?:please[ \t]+)?call[ \t]+me[ \t]+(?P<preferred>{NAME_WORD_PATTERN})[.!]?\s*\Z",
+    re.IGNORECASE,
 )
 PROMPTED_FIRST_NAME_TWO_PERSON_RE = re.compile(
     rf"^\s*(?P<f1>{NAME_WORD_PATTERN})\s+(?P<l1>{NAME_WORD_PATTERN})"
@@ -545,6 +643,16 @@ ASSISTANT_FIRST_NAME_REQUEST_CUES = (
     "what's your first name",
     "first and last name",
     "first & last name",
+)
+FIRST_NAME_SELECTION_ASK_RE = re.compile(
+    r"\bwhich (?:first )?name (?:should (?:i|we|(?:the|our) team)|would you like (?:me|us) to)"
+    r" use(?: for you)?\s*[:?,]"
+    r"|\bi (?:just |still )?need (?:a|your) first name\b",
+    re.IGNORECASE,
+)
+FIRST_NAME_SELECTION_REPLY_RE = re.compile(
+    rf"\s*(?:(?P<selection>(?:please[ \t]+)?use)[ \t]+)?(?P<name>{NAME_WORD_PATTERN})[.!]?\s*",
+    re.IGNORECASE,
 )
 ASSISTANT_LAST_NAME_REQUEST_CUES = (
     "last name",
@@ -1010,6 +1118,15 @@ CONTACT_CHANNEL_LABEL_WORDS = {
     "tel",
     "telephone",
 }
+PORTUGUESE_CHANNEL_CHOICE_RE = re.compile(
+    r"\s*(?:vamos[ \t]+ent[ãa]o[ \t]+)?por[ \t]+(?:whatsapp|e-?mail|emqil)\b",
+    re.IGNORECASE,
+)
+CONTACT_CHANNEL_QUESTION_RE = re.compile(
+    r"\b(?:(?:por|pelo|by|via)[ \t]+(?:e-?mail|whatsapp|texto|telefone|text|phone)"
+    r"|(?:preferred|best)[ \t]+(?:contact method|way to reach))\b[^?\n]*\?",
+    re.IGNORECASE,
+)
 CONTACT_PARENTHETICAL_QUALIFIER_WORDS = CONTACT_CHANNEL_LABEL_WORDS | {
     "calling",
     "email",
@@ -1343,6 +1460,27 @@ class PIIEngine:
         ):
             suppress_name_detection = True
 
+        spans.extend(self._detect_explicit_middle_name_spans(text, runtime_non_name_terms))
+        if assistant_name_request_type == "first" and not suppress_name_detection:
+            selection = FIRST_NAME_SELECTION_REPLY_RE.fullmatch(text)
+            if selection:
+                value = selection["name"]
+                normalized = self._normalize_text_phrase(value)
+                if (
+                    not self._is_blocked_name_token(value.casefold())
+                    and value.casefold() not in PROMPTED_NAME_REPLY_NON_NAME_STARTERS
+                    and normalized not in runtime_non_name_terms
+                    and (
+                        not selection["selection"] or is_known_given_name(value)
+                        or (vault is not None and any(
+                            token.startswith(("<fn_", "<ln_")) and stored.casefold() == value.casefold()
+                            for token, stored in vault.items().items()
+                        ))
+                    )
+                ):
+                    # A direct first-name answer outranks an older surname binding for the same text.
+                    spans.append(Span(*selection.span("name"), "fn", value))
+
         if vault is not None:
             spans.extend(
                 self._detect_repeat_value_spans(
@@ -1352,7 +1490,7 @@ class PIIEngine:
                     suppress_name_entities=suppress_name_detection,
                 )
             )
-        spans.extend(self._detect_email_phone_spans_regex(text))
+        spans.extend(self._detect_email_phone_spans_regex(text, previous_assistant_message))
         spaced_email_spans = self._detect_prompted_spaced_email_spans(text, previous_assistant_message)
         spans.extend(spaced_email_spans)
         spans.extend(self._detect_prompted_unusual_phone_spans(text, previous_assistant_message))
@@ -1364,6 +1502,9 @@ class PIIEngine:
 
         if not suppress_name_detection:
             spans.extend(self._detect_channel_labelled_name_spans(text, runtime_non_name_terms))
+            spans.extend(self._detect_contact_provision_name_spans(
+                text, previous_assistant_message, runtime_non_name_terms, vault,
+            ))
             spans.extend(self._detect_leading_name_with_contact_spans(text, non_name_terms=runtime_non_name_terms))
             spans.extend(
                 self._detect_contact_then_name_spans(
@@ -1503,7 +1644,7 @@ class PIIEngine:
                 pattern = re.compile(re.escape(value), re.IGNORECASE)
             elif entity_key == "ph":
                 digits = re.sub(r"\D", "", value)
-                if re.fullmatch(BRAZIL_MOBILE_PATTERN, value):
+                if re.fullmatch(BRAZIL_MOBILE_PATTERN, value) or MEXICO_COUNTRY_PHONE_RE.fullmatch(value):
                     # Preserve the country code and avoid matching an unrelated local suffix.
                     pattern = re.compile(rf"(?<![\w+]){re.escape(value)}{PHONE_NUMBER_END}")
                 elif len(digits) >= 10:
@@ -1633,6 +1774,53 @@ class PIIEngine:
             ))
         return spans
 
+    def _detect_explicit_middle_name_spans(self, text: str, non_name_terms: set[str]) -> list[Span]:
+        spans = []
+        for match in EXPLICIT_MIDDLE_NAME_RE.finditer(text):
+            group = match.lastgroup
+            middle = match[group]
+            if self._is_blocked_name_token(middle.casefold()) or self._normalize_text_phrase(middle) in non_name_terms:
+                continue
+            spans.append(Span(*match.span(group), "mn1", middle))
+
+            preferred = PREFERRED_NAME_AFTER_MIDDLE_RE.match(text, match.end())
+            if not preferred:
+                continue
+            value = preferred["preferred"]
+            if self._is_blocked_name_token(value.casefold()) or self._normalize_text_phrase(value) in non_name_terms:
+                continue
+            if value.casefold() == middle.casefold():
+                spans.append(Span(*preferred.span("preferred"), "mn1", value))
+            elif is_known_given_name(value):
+                spans.append(Span(*preferred.span("preferred"), "fn", value))
+        return spans
+
+    def _detect_prompted_full_name_with_preference(self, text: str, non_name_terms: set[str]) -> list[Span]:
+        match = PROMPTED_FULL_NAME_PREFERRED_RE.fullmatch(text)
+        if not match:
+            return []
+
+        groups = [("first", "fn"), ("last", "ln")]
+        if match["middle"]:
+            groups.insert(1, ("middle", "mn1"))
+        parts = [match[group] for group, _ in groups]
+        normalized = [self._normalize_text_phrase(part) for part in parts]
+        if (
+            any(self._is_blocked_name_token(part) or part in non_name_terms for part in normalized)
+            or " ".join(normalized) in non_name_terms
+            or self._looks_like_geo_non_name_phrase(normalized, non_name_terms)
+            or self._looks_like_location_non_name_phrase(normalized, non_name_terms)
+            or not corroborates_name_pair(match["first"], match["last"])
+        ):
+            return []
+
+        spans = [Span(*match.span(group), entity, match[group]) for group, entity in groups]
+        preferred = match["preferred"]
+        if not self._is_blocked_name_token(preferred.casefold()) and self._normalize_text_phrase(preferred) not in non_name_terms:
+            entity = "mn1" if preferred.casefold() == (match["middle"] or "").casefold() else "fn"
+            spans.append(Span(*match.span("preferred"), entity, preferred))
+        return spans
+
     def _detect_prompted_name_reply_spans(
         self,
         text: str,
@@ -1710,6 +1898,37 @@ class PIIEngine:
                 prefer_latest=prefer_latest,
             )
 
+        if request_type == "first":
+            courtesy_reply = PROMPTED_FIRST_NAME_COURTESY_REPLY_RE.fullmatch(working_text)
+            if courtesy_reply:
+                group = "thanked" if courtesy_reply["thanked"] else "selected"
+                name = courtesy_reply[group]
+                normalized = self._normalize_text_phrase(name)
+                if (
+                    is_known_given_name(name)
+                    and not self._is_blocked_name_token(normalized)
+                    and normalized not in PROMPTED_NAME_REPLY_NON_NAME_STARTERS
+                    and normalized not in non_name_terms
+                ):
+                    return [_span(*courtesy_reply.span(group), "fn", name)]
+
+        if request_type in {"first", "full"}:
+            suffixed = PROMPTED_NAME_WITH_SUFFIX_RE.fullmatch(working_text)
+            if suffixed:
+                parts = [suffixed[group] for group in ("first", "middle", "last") if suffixed[group]]
+                normalized = [self._normalize_text_phrase(part) for part in parts]
+                if (
+                    all(part[0].isupper() for part in parts)
+                    and not any(self._is_blocked_name_token(part) or part in non_name_terms for part in normalized)
+                    and not self._looks_like_location_non_name_phrase(normalized, non_name_terms)
+                    and corroborates_name_pair(suffixed["first"], suffixed["last"])
+                ):
+                    return [
+                        _span(*suffixed.span(group), entity, suffixed[group])
+                        for group, entity in (("first", "fn"), ("middle", "mn1"), ("surname", "ln"))
+                        if suffixed[group]
+                    ]
+
         if request_type == "last":
             after_thanks = PROMPTED_LAST_NAME_AFTER_THANKS_RE.fullmatch(working_text)
             if after_thanks and after_thanks["name"][0].isupper():
@@ -1740,25 +1959,36 @@ class PIIEngine:
                     return [_span(gratitude_match.start("name"), gratitude_match.end("name"), "ln", value)]
 
         if request_type in {"first", "full"}:
+            name_with_preference = self._detect_prompted_full_name_with_preference(working_text, non_name_terms)
+            if name_with_preference:
+                return [_span(span.start, span.end, span.entity_key, span.value) for span in name_with_preference]
             shared_surname = re.fullmatch(
-                rf"\s*(?P<f1>(?=[A-Z]){NAME_WORD_PATTERN})\s+(?:and|&)\s+"
-                rf"(?P<f2>(?=[A-Z]){NAME_WORD_PATTERN})\s+(?P<last>(?=[A-Z]){NAME_WORD_PATTERN})\s*[,.!?]*\s*",
+                rf"\s*(?P<f1>(?=[A-Z]){NAME_WORD_PATTERN})(?P<sep>[ \t]+(?i:and|or)[ \t]+|[ \t]*[&+/][ \t]*)"
+                rf"(?P<f2>(?=[A-Z]){NAME_WORD_PATTERN})(?:[ \t]+(?P<last>(?=[A-Z]){NAME_WORD_PATTERN}))?\s*[,.!?]*\s*",
                 working_text,
             )
             if shared_surname:
-                values = [shared_surname.group(group) for group in ("f1", "f2", "last")]
+                groups = [("f1", "fn"), ("f2", "fn")]
+                if shared_surname["last"]:
+                    groups.append(("last", "ln"))
+                values = [shared_surname[group] for group, _ in groups]
                 normalized_values = [self._normalize_text_phrase(value) for value in values]
+                legacy_pair = shared_surname["last"] and shared_surname["sep"].strip() in {"and", "&"}
+                known_given_names = sum(is_known_given_name(value) for value in values[:2])
                 if (
-                    not any(self._is_blocked_name_token(value) for value in normalized_values)
+                    (legacy_pair or known_given_names == 2 or (len(values) == 3 and known_given_names == 1))
+                    and not any(self._is_blocked_name_token(value) for value in normalized_values)
+                    and (legacy_pair or not any(value in FLOOR_PLAN_CODE_TOKENS for value in normalized_values))
                     and " ".join(normalized_values[-2:]) not in {"floor plans", "not provided"}
                     and not any(value in non_name_terms for value in normalized_values)
+                    and self._normalize_text_phrase(working_text) not in non_name_terms
                     and not self._looks_like_location_non_name_phrase(normalized_values, non_name_terms)
                 ):
                     # Token order preserves the second person's explicit surname;
                     # it does not assert a surname for the first person.
                     return [
                         _span(shared_surname.start(group), shared_surname.end(group), entity, shared_surname.group(group))
-                        for group, entity in (("f1", "fn"), ("f2", "fn"), ("last", "ln"))
+                        for group, entity in groups
                     ]
             alias_match = PROMPTED_NAME_ALIAS_RE.match(working_text)
             # An unspaced hyphenated name is one value, not a dash alias.
@@ -1885,8 +2115,7 @@ class PIIEngine:
                 return [_span(match.start(1), match.end(1), "fn", value)]
 
             if (
-                value[0].isupper()
-                and PROMPTED_FIRST_NAME_APPRECIATION_TAIL_RE.match(tail_text_for_first)
+                PROMPTED_FIRST_NAME_APPRECIATION_TAIL_RE.match(tail_text_for_first)
                 and is_known_given_name(value)
             ):
                 return [_span(match.start(1), match.end(1), "fn", value)]
@@ -2467,7 +2696,7 @@ class PIIEngine:
         *, third_party_question: bool,
     ) -> list[Span]:
         previous = previous_assistant_message or ""
-        patterns = [THIRD_PARTY_SHARED_SURNAME_RE, FORMER_OWNER_SURNAME_RE, NAMED_BUYER_RE, REALTOR_RELATIONSHIP_RE]
+        patterns = [THIRD_PARTY_SHARED_SURNAME_RE, FORMER_OWNER_SURNAME_RE, NAMED_BUYER_OR_CLIENT_RE, REALTOR_RELATIONSHIP_RE]
         if third_party_question:
             patterns.extend((THIRD_PARTY_GIVEN_NAMES_RE, THIRD_PARTY_SINGLE_GIVEN_NAME_RE))
         if third_party_question or MIXED_BUYER_VISITOR_INTRO_RE.match(text):
@@ -2479,7 +2708,7 @@ class PIIEngine:
 
         spans: list[Span] = []
         for pattern in patterns:
-            allow_lowercase_given = pattern in {NAMED_BUYER_RE, LABELLED_BUYER_RE}
+            allow_lowercase_given = pattern in {NAMED_BUYER_OR_CLIENT_RE, LABELLED_BUYER_RE}
             for match in pattern.finditer(text):
                 groups = tuple(match.groupdict())
                 values = [match[group] for group in groups]
@@ -2506,6 +2735,55 @@ class PIIEngine:
                     continue
                 spans.extend(Span(*match.span(group), "pn", match[group]) for group in groups)
         return spans
+
+    def _detect_contact_provision_name_spans(
+        self, text: str, previous: str | None, non_name_terms: set[str], vault: PIIVault | None,
+    ) -> list[Span]:
+        if not CONTACT_PROVISION_OFFER_RE.search(previous or ""):
+            return []
+        working_text, offset, _ = self._strip_leading_acknowledgement_prefix(text)
+        courtesy = CONTACT_PROVISION_COURTESY_RE.match(working_text)
+        if courtesy:
+            offset += courtesy.end()
+            working_text = working_text[courtesy.end():]
+
+        for pattern in CONTACT_PROVISION_PATTERNS:
+            match = pattern.fullmatch(working_text)
+            if not match:
+                continue
+            contacts = [match["contact"]]
+            alternate = match.groupdict().get("alternate")
+            if alternate:
+                contacts.append(alternate)
+            if any(contact.startswith("<") and (vault is None or not vault.has_token(contact)) for contact in contacts):
+                # A polite name-first answer to the offer can still supply a name
+                # when a single trailing phone placeholder has lost its binding.
+                if not (
+                    courtesy and len(contacts) == 1 and contacts[0].startswith("<ph_")
+                    and match.start("contact") > match.end("last")
+                ):
+                    return []
+            first, last = match["first"], match["last"]
+            parts = [self._normalize_text_phrase(part) for part in (first, last)]
+            lowercase_reply = bool(courtesy and first.islower() and last.islower() and is_known_given_name(first))
+            if (
+                not (first[0].isupper() and last[0].isupper() or lowercase_reply)
+                or any(self._is_blocked_name_token(part) or part in non_name_terms for part in parts)
+                or parts[-1] in _SIGNATURE_NON_PERSON_ENDINGS
+                or " ".join(parts) in non_name_terms
+                or not corroborates_name_pair(first, last)
+                or not self._is_plausible_name_span(
+                    working_text[match.start("first"):match.end("last")],
+                    working_text, match.start("first"), match.end("last"),
+                    assistant_requests_name=lowercase_reply, non_name_terms=non_name_terms,
+                )
+            ):
+                return []
+            return [
+                Span(offset + match.start(group), offset + match.end(group), entity, match[group])
+                for group, entity in (("first", "fn"), ("last", "ln"))
+            ]
+        return []
 
     def _detect_corroborated_signature_spans(
         self, text: str, previous_assistant_message: str | None, non_name_terms: set[str],
@@ -3091,14 +3369,38 @@ class PIIEngine:
                 )
         return spans
 
-    def _detect_email_phone_spans_regex(self, text: str) -> list[Span]:
+    def _detect_email_phone_spans_regex(self, text: str, previous_assistant_message: str | None) -> list[Span]:
         spans: list[Span] = []
 
         for match in EMAIL_RE.finditer(text):
             spans.append(Span(match.start(), match.end(), "em", match.group(0)))
 
-        for match in PHONE_RE.finditer(text):
-            spans.append(Span(match.start(), match.end(), "ph", match.group(0)))
+        # Scan each side independently so a price's trailing digits cannot become a country code.
+        phone_number_requested = PHONE_NUMBER_QUESTION_RE.search(previous_assistant_message or "")
+        start = 0
+        for price in (*PRICE_AMOUNT_RE.finditer(text), None):
+            end = price.start() if price else len(text)
+            for match in PHONE_RE.finditer(text, start, end):
+                number = match[0]
+                compact_twelve = len(number) == 12 and number.isdecimal()
+                if compact_twelve and number.startswith("52"):
+                    # A bare 12-digit candidate needs the label or reply path below.
+                    continue
+                if (compact_twelve or number.startswith("+52")) and PROPERTY_NUMBER_LABEL_RE.search(
+                    text, max(0, match.start() - 64), match.start(),
+                ):
+                    continue
+                spans.append(Span(*match.span(), "ph", number))
+            spans.extend(
+                Span(*match.span("number"), "ph", match["number"])
+                for match in MEXICO_LABELLED_PHONE_RE.finditer(text, start, end)
+            )
+            if phone_number_requested:
+                reply = MEXICO_PHONE_REPLY_RE.fullmatch(text, start, end)
+                if reply:
+                    spans.append(Span(*reply.span("number"), "ph", reply["number"]))
+            if price:
+                start = price.end()
 
         for match in WHATSAPP_BRAZIL_MOBILE_RE.finditer(text):
             spans.append(Span(match.start("number"), match.end("number"), "ph", match["number"]))
@@ -3583,13 +3885,21 @@ class PIIEngine:
     ) -> bool:
         if self._looks_like_assistant_greeting(text, non_name_terms):
             return True
+        channel_choice = PORTUGUESE_CHANNEL_CHOICE_RE.match(text)
+        if channel_choice and CONTACT_CHANNEL_QUESTION_RE.search(
+            previous_assistant_message or "",
+        ):
+            trailing = text[channel_choice.end():].strip(" \t\r\n:,.!")
+            if not trailing or PHONE_RE.fullmatch(trailing) or EMAIL_RE.fullmatch(trailing):
+                return True
 
         normalized_text = self._normalize_text_phrase(text)
         if self._has_contact_parenthetical_qualifier(text):
             return True
         if (
             assistant_name_request_type == "last"
-            and PROMPTED_LAST_NAME_COURTESY_CONTINUATION_RE.match(text)
+            and (PROMPTED_LAST_NAME_COURTESY_CONTINUATION_RE.match(text)
+                 or PROMPTED_SURNAME_SCHEDULING_REPLY_RE.fullmatch(text))
         ):
             return True
         if (
@@ -3599,6 +3909,8 @@ class PIIEngine:
             return True
 
         if is_registered_suffixed_term(normalized_text, non_name_terms):
+            return True
+        if assistant_name_request_type in {"first", "full"} and normalized_text in non_name_terms:
             return True
 
         if assistant_name_request_type is not None:
@@ -3824,6 +4136,11 @@ class PIIEngine:
         if has_last and has_first_already:
             return "last"
 
+        if not has_full and FIRST_NAME_SELECTION_ASK_RE.search(normalized) and not re.search(
+            r"\bfirst name\s*(?:,|and|&)\s*(?:your )?last name\b"
+            r"|\b(?:what(?:['’]s| is)|(?:share|provide)) your (?:last name|surname|family name)\b", normalized,
+        ):
+            return "first"
         if has_full or (has_first and has_last):
             return "full"
         if has_last:

@@ -25,6 +25,19 @@ def test_near_match_requires_same_suffix_and_one_typo(label):
     assert not is_registered_suffixed_term(label, {'cypress ii'})
 
 
+@pytest.mark.parametrize(('reply', 'expected', 'surname'), [
+    ('Avery Quenby Jr.', '<fn_1> <ln_1>.', 'Quenby Jr'),
+    ('Avery Quenby, Jr.', '<fn_1> <ln_1>.', 'Quenby, Jr'),
+    ('Avery Morgan Quenby Jr.', '<fn_1> <mn1_1> <ln_1>.', 'Quenby Jr'),
+])
+def test_prompted_name_keeps_suffix_with_surname(reply, expected, surname):
+    engine, vault = PIIEngine(), PIIVault()
+    result = engine.redact(reply, vault, previous_assistant_message="What's your full name?")
+    assert result.redacted_text == expected
+    assert result.replacements['<ln_1>'] == surname
+    assert engine.rehydrate(result.redacted_text, vault).clean_text == reply
+
+
 @pytest.mark.parametrize('suffix', ['jr', 'Sr.', 'II', 'IV'])
 def test_two_person_surname_suffix_is_stored_and_rehydrated(suffix):
     engine, vault = PIIEngine(), PIIVault()
