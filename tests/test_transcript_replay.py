@@ -63,6 +63,29 @@ def test_replay_uses_persisted_pending_name_context() -> None:
     assert result.token_to_value == {"<fn_1>": "Dhana"}
 
 
+def test_buying_and_frustration_replies_do_not_add_name_bindings() -> None:
+    replies = [
+        "Hi there that is my email address..i am looking to buy",
+        "I want to buy",
+        "Well dont worry ... i will phone in...this is wasting my time",
+    ]
+    result = _replay([
+        ("assistant", "What's your email address?"),
+        ("user", "rentals@example.invalid"),
+        ("assistant", "What's your first name?"),
+        ("user", "Avery"),
+        ("assistant", "Should I retry your request?"),
+        ("user", replies[0]),
+        ("assistant", "Can you confirm you're looking to buy?"),
+        ("user", replies[1]),
+        ("assistant", "Should I submit your request?"),
+        ("user", replies[2]),
+    ])
+
+    assert [turn.redacted_text for turn in result.user_turns] == ["<em_1>", "<fn_1>", *replies]
+    assert result.token_to_value == {"<em_1>": "rentals@example.invalid", "<fn_1>": "Avery"}
+
+
 def test_replay_scope_is_isolated_from_other_replays() -> None:
     first = _replay([("assistant", "What's your first name?"), ("user", "Avery")])
     second = _replay([("assistant", "What would you like to know?"), ("user", "Avery")])

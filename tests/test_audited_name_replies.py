@@ -138,6 +138,9 @@ def test_polite_name_choice_question_keeps_the_first_name_role():
     ("Hi, I’m Barbara! I’m looking for work.", "Hi, I’m <fn_1>! I’m looking for work.", {"<fn_1>": "Barbara"}),
     ("I'm Avery.", "I'm <fn_1>.", {"<fn_1>": "Avery"}),
     ("I’m Avery Morgan\nCan you help?", "I’m <fn_1> <ln_1>\nCan you help?", {"<fn_1>": "Avery", "<ln_1>": "Morgan"}),
+    ("Hi..i am Avery Morgan", "Hi..i am <fn_1> <ln_1>", {"<fn_1>": "Avery", "<ln_1>": "Morgan"}),
+    ("Hi..i am avery morgan", "Hi..i am <fn_1> <ln_1>", {"<fn_1>": "avery", "<ln_1>": "morgan"}),
+    ("Hi..my name is avery morgan", "Hi..my name is <fn_1> <ln_1>", {"<fn_1>": "avery", "<ln_1>": "morgan"}),
     ("my name is barbara!", "my name is <fn_1>!", {"<fn_1>": "barbara"}),
     ("Hey, it's Avery here. Can you help?", "Hey, it's <fn_1> here. Can you help?", {"<fn_1>": "Avery"}),
     ("Hey, it’s Avery here!", "Hey, it’s <fn_1> here!", {"<fn_1>": "Avery"}),
@@ -157,6 +160,9 @@ def test_opening_self_identification(text, expected, bindings):
     "Hi, I’m Barbara.com",
     "Hi, I’m New Jersey!",
     "I'm looking to see Avery!",
+    "Hi there that is my email address..i am looking to buy",
+    "Well dont worry ... i will phone in...this is wasting my time",
+    "Well dont worry …this is Wasting My Time",
     "Hey, it's Cypress II here!",
     "Hey, it’s Weston here!",
     "Hey, it’s Avery here to see a new plan.",
@@ -166,6 +172,21 @@ def test_opening_self_identification_preserves_prose_and_scoped_terms(text):
 
     assert result.redacted_text == text
     assert result.replacements == {}
+
+
+@pytest.mark.parametrize("text", [
+    "Hi there..i am looking to buy",
+    "...this is wasting my time",
+])
+def test_name_question_does_not_turn_a_change_of_subject_into_a_name(text):
+    vault = PIIVault()
+    result = PIIEngine().redact(
+        text, vault, previous_assistant_message="What's your full name?",
+        pending_name_fields=["first_name", "last_name"],
+    )
+
+    assert result.redacted_text == text
+    assert vault.items() == {}
 
 
 @pytest.mark.parametrize(("field", "text", "expected"), [

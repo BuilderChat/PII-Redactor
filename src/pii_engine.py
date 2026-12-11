@@ -265,8 +265,10 @@ _PROMPTED_PHONE_SIGNATURE_PATTERNS = (
     PHONE_THEN_SIGNATURE_RE, PHONE_PREFERENCE_SIGNATURE_RE, LABELLED_PHONE_SIGNATURE_RE,
 )
 CONTRACTED_NAME_PREFIX_RE = re.compile(r"^\s*(?:my\s+)?name['’]s\s+", re.IGNORECASE)
+WEAK_NAME_INTRO_PATTERN = r"(?:i\s+am|i'm|this\s+is)"
+WEAK_NAME_INTRO_BEFORE_VALUE_RE = re.compile(rf"\b{WEAK_NAME_INTRO_PATTERN}\s+$", re.IGNORECASE)
 NAME_INTRO_RE = re.compile(
-    r"\b(?P<cue>(?:my\s+)?name['’]s|my\s+n(?:ame|amie|ae|me)s?(?:\s+is)?|i\s+am|i'm|this\s+is)\s+"
+    rf"\b(?P<cue>(?:my\s+)?name['’]s|my\s+n(?:ame|amie|ae|me)s?(?:\s+is)?|{WEAK_NAME_INTRO_PATTERN})\s+"
     rf"(?P<candidate>{NAME_WORD_PATTERN}(?:\s+{NAME_WORD_PATTERN}){{0,4}})",
     re.IGNORECASE,
 )
@@ -1015,7 +1017,6 @@ NON_NAME_PHRASE_HINTS = {
     "insurance",
     "insureance",
 }
-WEAK_NAME_INTRO_CUES = {"i am", "i'm", "this is"}
 WEAK_NAME_INTRO_NON_NAME_STARTS = {
     "a",
     "an",
@@ -1027,6 +1028,7 @@ WEAK_NAME_INTRO_NON_NAME_STARTS = {
     "talking",
     "working",
     "looking",
+    "wasting",
     "searching",
     "interested",
     "local",
@@ -3657,7 +3659,8 @@ class PIIEngine:
         source_words = re.findall(r"[A-Za-z][A-Za-z'\-]*", source_text)
         context_before = source_text[max(0, start - 40) : start].lower()
         context_after = source_text[end : min(len(source_text), end + 40)].lower()
-        has_name_cue = any(cue in context_before for cue in NAME_CONTEXT_CUES) or any(
+        weak_intro = WEAK_NAME_INTRO_BEFORE_VALUE_RE.search(context_before)
+        has_name_cue = bool(weak_intro) or any(cue in context_before for cue in NAME_CONTEXT_CUES) or any(
             cue in context_after for cue in NAME_CONTEXT_CUES
         )
         short_word_indexes = [idx for idx, word in enumerate(words) if len(word) <= 1]
@@ -3703,22 +3706,12 @@ class PIIEngine:
         ):
             return False
 
-        weak_intro_cue_match = re.search(r"(?:^|[\s(])(?P<cue>i am|i'm|this is)\s*$", context_before)
-        weak_intro_cue = weak_intro_cue_match.group("cue") if weak_intro_cue_match else None
-        if weak_intro_cue in WEAK_NAME_INTRO_CUES:
+        if weak_intro:
             first = lower_words[0]
-            if first in WEAK_NAME_INTRO_NON_NAME_STARTS:
+            if first in WEAK_NAME_INTRO_NON_NAME_STARTS or first in NON_NAME_SINGLE_WORDS:
                 return False
-            if first in NON_NAME_SINGLE_WORDS:
-                return False
-            if not assistant_requests_name:
-                if len(words) == 1 and not words[0][0].isupper():
-                    return False
-                if not words[0][0].isupper() and len(source_words) > 3:
-                    return False
-                if len(words) >= 2 and not all(w[0].isupper() for w in words[:2]):
-                    return False
-                if len(words) >= 3 and not all(w[0].isupper() for w in words[:3]):
+            if not assistant_requests_name and not all(word[0].isupper() for word in words[:3]):
+                if len(words) > 2 or not is_known_given_name(words[0]):
                     return False
             if len(words) >= 2 and value.isupper():
                 return False

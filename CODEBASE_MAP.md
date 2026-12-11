@@ -78,6 +78,12 @@ A standalone multi-word region followed by `Beyond` or `and Beyond` stays
 visible without a scoped allowlist. Direct name prompts and explicit
 self-identification still use the name parser.
 
+The name parser applies the same checks to ambiguous introductions such as
+`I am` and `this is` after punctuation with or without a following space.
+Without a name request, a short introduction can use known given-name evidence
+when capitalization is absent. Ordinary buying statements and complaints in
+these forms stay visible and do not create vault bindings.
+
 At the start of a visitor message, straight and curly `I'm`, `Hey, it's
 ... here`, and `Hi, ... here` openers can identify a capitalized name at a sentence boundary.
 These weaker cues require name-gazetteer evidence and honor scoped non-name
