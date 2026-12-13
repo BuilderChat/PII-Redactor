@@ -10,6 +10,53 @@ PHONE = "202-555-0143"
 EMAIL = "help@example.com"
 ADDRESS = "123 Mockingbird Way, Example City, TX"
 FOLLOWUP_OFFER = "Would you like the team to confirm the timeline by text or email?"
+FIRST_NAME_PROMPT = "Thanks, I've got your contact details. What's your first name?"
+
+
+@pytest.mark.parametrize(("entity", "old_contact", "contact", "prefix", "separator"), [
+    ("ph", "202-555-0141", PHONE, "Sorry ", " - "),
+    ("em", "old@example.com", EMAIL, "Sorry, my email is ", " — "),
+    ("em", "old@example.com", EMAIL, "Correction: please use ", ", "),
+])
+def test_contact_correction_captures_the_requested_first_name(entity, old_contact, contact, prefix, separator):
+    engine, vault = PIIEngine(), PIIVault()
+    earlier = engine.redact(old_contact, vault)
+    text = f"{prefix}{contact}{separator}Sue"
+    result = engine.redact(text, vault, previous_assistant_message=FIRST_NAME_PROMPT)
+
+    assert earlier.redacted_text == f"<{entity}_1>"
+    assert result.redacted_text == f"{prefix}<{entity}_2>{separator}<fn_1>"
+    assert result.replacements == {f"<{entity}_2>": contact, "<fn_1>": "Sue"}
+    assert vault.get(f"<{entity}_1>") == old_contact
+    assert engine.rehydrate(result.redacted_text, vault).clean_text == text
+
+
+@pytest.mark.parametrize(("entity", "contact"), [("ph", PHONE), ("em", EMAIL)])
+def test_contact_correction_requires_an_existing_binding_for_placeholder_evidence(entity, contact):
+    engine, vault = PIIEngine(), PIIVault()
+    text = f"Sorry <{entity}_1> - Sue"
+    unbound = engine.redact(text, vault, previous_assistant_message=FIRST_NAME_PROMPT)
+    assert unbound.redacted_text == text
+    assert unbound.replacements == {}
+
+    vault.register(entity, contact)
+    bound = engine.redact(text, vault, previous_assistant_message=FIRST_NAME_PROMPT)
+    assert bound.redacted_text == f"Sorry <{entity}_1> - <fn_1>"
+    assert bound.replacements == {"<fn_1>": "Sue"}
+
+
+@pytest.mark.parametrize(("prompt", "contact", "tail", "expected"), [
+    (FIRST_NAME_PROMPT, PHONE, "Tomorrow", "Sorry <ph_1> - Tomorrow"),
+    (FIRST_NAME_PROMPT, EMAIL, "Austin", "Sorry <em_1> - Austin"),
+    (FIRST_NAME_PROMPT, EMAIL, "Sue is my agent", "Sorry <em_1> - Sue is my agent"),
+    ("What's your last name?", EMAIL, "Sue", "Sorry <em_1> - Sue"),
+    ("Which home are you looking at?", PHONE, "Sue", "Sorry <ph_1> - Sue"),
+    ("Which home are you looking at?", EMAIL, "Sue", "Sorry <em_1> - Sue"),
+])
+def test_contact_correction_preserves_other_trailing_text(prompt, contact, tail, expected):
+    result = PIIEngine().redact(f"Sorry {contact} - {tail}", PIIVault(), previous_assistant_message=prompt,
+                                non_name_allowlist=["Austin"])
+    assert result.redacted_text == expected
 
 
 @pytest.mark.parametrize(("text", "expected"), [

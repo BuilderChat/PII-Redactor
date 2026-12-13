@@ -111,6 +111,10 @@ vault. After the offer, a courtesy-prefixed name followed by a single unbound
 phone placeholder can still supply the corroborated name. The placeholder stays
 as written without a new phone binding. Scoped non-name terms stay visible.
 
+After a direct first-name question, a short apology or correction can pair a
+recognized phone number or email with a corroborated single first name. A
+contact placeholder in that reply must already resolve in the same vault.
+
 The general phone scan treats explicit dollar amounts and comma-grouped amounts
 after a budget label as boundaries. It also recognizes space-grouped amounts
 when a phone follows a currency marker or budget amount. It scans both sides

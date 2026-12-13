@@ -201,6 +201,13 @@ CONTACT_PROVISION_OFFER_RE = re.compile(
 CONTACT_PROVISION_COURTESY_RE = re.compile(r"^\s*(?:please|thanks|thank you)\b[\s,.:;!?]+", re.IGNORECASE)
 CONTACT_PROVISION_SEPARATOR = r"[\s,;:–—-]+"
 CONTACT_PROVISION_VALUE = rf"(?:{SIGNATURE_PHONE}|{SIGNATURE_EMAIL})"
+CONTACT_CORRECTION_FIRST_NAME_RE = re.compile(
+    rf"\s*(?:sorry|correction)\b(?:[ \t]*[,:.!][ \t]*|[ \t]+)"
+    rf"(?:(?:please[ \t]+)?use[ \t]+|my[ \t]+(?:phone number|number|e-?mail(?: address)?)[ \t]+is[ \t]+)?"
+    rf"(?P<contact>{CONTACT_PROVISION_VALUE})(?:[ \t]+[-–—][ \t]*|[ \t]*[-–—,:;][ \t]+)"
+    rf"(?P<name>{NAME_WORD_PATTERN})[.!?]?\s*",
+    re.IGNORECASE,
+)
 CONTACT_PROVISION_VALUES = (
     rf"(?P<contact>{CONTACT_PROVISION_VALUE})"
     rf"(?:{CONTACT_PROVISION_SEPARATOR}(?P<alternate>{CONTACT_PROVISION_VALUE}))?"
@@ -1093,6 +1100,7 @@ LOCATION_CUE_PHRASES = (
     "southwest of",
 )
 PROMPTED_NAME_REPLY_NON_NAME_STARTERS = {
+    "correction",
     "when",
     "why",
     "what",
@@ -1436,6 +1444,7 @@ class PIIEngine:
         assistant_name_request_type = (
             None if business_field or third_party_question else self._assistant_name_request_type(previous_assistant_message)
         )
+        direct_first_name_request = assistant_name_request_type == "first"
         localized_request = None
         if assistant_name_request_type is None and not third_party_question:
             if not business_field:
@@ -1497,6 +1506,8 @@ class PIIEngine:
         spans.extend(spaced_email_spans)
         spans.extend(self._detect_prompted_unusual_phone_spans(text, previous_assistant_message))
         inferred_start = len(spans)
+        if direct_first_name_request and not suppress_name_detection:
+            spans.extend(self._detect_contact_correction_first_name(text, vault, spans, runtime_non_name_terms))
         spans.extend(self._detect_opening_name_spans(text, runtime_non_name_terms))
         third_party_spans = self._detect_third_party_name_spans(
             text, previous_assistant_message, runtime_non_name_terms, third_party_question=third_party_question,
@@ -2580,6 +2591,26 @@ class PIIEngine:
         if not words:
             return True
         return all(word.lower() in LEADING_NAME_CONTACT_BRIDGE_WORDS for word in words)
+
+    def _detect_contact_correction_first_name(
+        self, text: str, vault: PIIVault | None, spans: list[Span], non_name_terms: set[str],
+    ) -> list[Span]:
+        correction = CONTACT_CORRECTION_FIRST_NAME_RE.fullmatch(text)
+        if not correction or not is_known_given_name(correction["name"]):
+            return []
+
+        contact = correction["contact"]
+        contact_span = correction.span("contact")
+        if contact.startswith("<"):
+            if vault is None or not vault.has_token(contact):
+                return []
+        elif not any(span.entity_key in {"ph", "em"} and (span.start, span.end) == contact_span for span in spans):
+            return []
+
+        name = correction["name"]
+        if not self._detect_prompted_name_reply_spans(name, vault, "first", non_name_terms):
+            return []
+        return [Span(*correction.span("name"), "fn", name)]
 
     def _detect_contact_then_name_spans(
         self,
