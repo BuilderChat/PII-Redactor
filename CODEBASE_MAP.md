@@ -114,6 +114,9 @@ as written without a new phone binding. Scoped non-name terms stay visible.
 After a direct first-name question, a short apology or correction can pair a
 recognized phone number or email with a corroborated single first name. A
 contact placeholder in that reply must already resolve in the same vault.
+The same question can receive a corroborated full name followed by a short
+`my email is` clause. The Redactor captures the surname and keeps the email
+clause intact, using normal email detection or an existing vault binding.
 
 The general phone scan treats explicit dollar amounts and comma-grouped amounts
 after a budget label as boundaries. It also recognizes space-grouped amounts

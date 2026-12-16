@@ -11,6 +11,43 @@ EMAIL = "help@example.com"
 ADDRESS = "123 Mockingbird Way, Example City, TX"
 FOLLOWUP_OFFER = "Would you like the team to confirm the timeline by text or email?"
 FIRST_NAME_PROMPT = "Thanks, I've got your contact details. What's your first name?"
+FIRST_NAME_AND_EMAIL_PROMPT = "If so, I'll just need your first name and an email or phone number."
+
+
+@pytest.mark.parametrize("connector", [" and my email is ", ", my email address is "])
+def test_first_name_prompt_masks_surname_before_labelled_email(connector):
+    engine, vault = PIIEngine(), PIIVault()
+    text = f"Avery Morgan{connector}{EMAIL}"
+    result = engine.redact(text, vault, previous_assistant_message=FIRST_NAME_AND_EMAIL_PROMPT)
+    assert result.redacted_text == f"<fn_1> <ln_1>{connector}<em_1>"
+    assert result.replacements == {"<fn_1>": "Avery", "<ln_1>": "Morgan", "<em_1>": EMAIL}
+    assert engine.rehydrate(result.redacted_text, vault).clean_text == text
+
+
+def test_first_name_reply_reuses_existing_name_and_email_bindings():
+    engine, vault = PIIEngine(), PIIVault()
+    text = "<fn_1> Morgan and my email is <em_1>"
+    vault.register("fn", "Avery")
+    assert engine.redact(text, vault, previous_assistant_message=FIRST_NAME_AND_EMAIL_PROMPT).redacted_text == text
+
+    vault.register("em", EMAIL)
+    result = engine.redact(text, vault, previous_assistant_message=FIRST_NAME_AND_EMAIL_PROMPT)
+    assert result.redacted_text == "<fn_1> <ln_1> and my email is <em_1>"
+    assert result.replacements == {"<ln_1>": "Morgan"}
+
+
+@pytest.mark.parametrize(("prompt", "head", "expected"), [
+    (FIRST_NAME_AND_EMAIL_PROMPT, "Avery", "<fn_1>"),
+    (FIRST_NAME_AND_EMAIL_PROMPT, "Grand Prairie", "Grand Prairie"),
+    (FIRST_NAME_AND_EMAIL_PROMPT, "Avery Estates", "<fn_1> Estates"),
+    ("Which home are you looking at?", "Avery Morgan", "Avery Morgan"),
+])
+def test_first_name_reply_with_labelled_email_preserves_non_surnames(prompt, head, expected):
+    result = PIIEngine().redact(
+        f"{head} and my email is {EMAIL}", PIIVault(), previous_assistant_message=prompt,
+        non_name_allowlist=["Grand", "Grand Prairie"],
+    )
+    assert result.redacted_text == f"{expected} and my email is <em_1>"
 
 
 @pytest.mark.parametrize(("entity", "old_contact", "contact", "prefix", "separator"), [

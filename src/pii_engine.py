@@ -191,6 +191,11 @@ BROKERAGE_PHONE_SIGNOFF_RE = re.compile(
 )
 SIGNATURE_PHONE = rf"(?:{PHONE_RE.pattern}|<ph_\d+>)"
 SIGNATURE_EMAIL = rf"(?i:{EMAIL_RE.pattern}|<em_\d+>)"
+FIRST_NAME_REPLY_WITH_LABELLED_EMAIL_RE = re.compile(
+    rf"\s*(?P<first>{NAME_WORD_PATTERN}|<fn_\d+>)[ \t]+(?P<last>{NAME_WORD_PATTERN})"
+    rf"(?:[ \t]*[,;][ \t]*|[ \t]+)(?i:(?:and[ \t]+)?my[ \t]+e-?mail(?:[ \t]+address)?[ \t]+is)"
+    rf"[ \t]+(?P<email>{SIGNATURE_EMAIL})[.!]?\s*",
+)
 CONTACT_PROVISION_OFFER_RE = re.compile(
     r"\b(?:would you like|do you want|want me to)\b[^.!?\n]{0,140}"
     r"\b(?:by|via) (?:text|e-?mail|phone)\b[^.!?\n]{0,60}\?"
@@ -1508,6 +1513,7 @@ class PIIEngine:
         inferred_start = len(spans)
         if direct_first_name_request and not suppress_name_detection:
             spans.extend(self._detect_contact_correction_first_name(text, vault, spans, runtime_non_name_terms))
+            spans.extend(self._detect_first_name_reply_with_labelled_email(text, vault, spans, runtime_non_name_terms))
         spans.extend(self._detect_opening_name_spans(text, runtime_non_name_terms))
         third_party_spans = self._detect_third_party_name_spans(
             text, previous_assistant_message, runtime_non_name_terms, third_party_question=third_party_question,
@@ -2591,6 +2597,43 @@ class PIIEngine:
         if not words:
             return True
         return all(word.lower() in LEADING_NAME_CONTACT_BRIDGE_WORDS for word in words)
+
+    def _detect_first_name_reply_with_labelled_email(
+        self, text: str, vault: PIIVault | None, contact_spans: list[Span], non_name_terms: set[str],
+    ) -> list[Span]:
+        match = FIRST_NAME_REPLY_WITH_LABELLED_EMAIL_RE.fullmatch(text)
+        if not match:
+            return []
+
+        email = match["email"]
+        if email.startswith("<"):
+            if vault is None or not vault.has_token(email):
+                return []
+        elif not any(span.entity_key == "em" and (span.start, span.end) == match.span("email") for span in contact_spans):
+            return []
+
+        first, last = match["first"], match["last"]
+        tokenized_first = first.startswith("<")
+        if tokenized_first:
+            first = (vault.get(first) if vault is not None else None) or ""
+        full_name = f"{first} {last}"
+        parts = [self._normalize_text_phrase(part) for part in (first, last)]
+        if (
+            not first or not first[0].isupper() or not last[0].isupper()
+            or any(self._is_blocked_name_token(part) or part in non_name_terms for part in parts)
+            or parts[-1] in _SIGNATURE_NON_PERSON_ENDINGS
+            or not corroborates_name_pair(first, last)
+            or not self._is_plausible_name_span(
+                full_name, text, match.start("first"), match.end("last"),
+                assistant_requests_name=False, non_name_terms=non_name_terms,
+            )
+        ):
+            return []
+
+        surname = Span(*match.span("last"), "ln", last)
+        if tokenized_first:
+            return [surname]
+        return [Span(*match.span("first"), "fn", first), surname]
 
     def _detect_contact_correction_first_name(
         self, text: str, vault: PIIVault | None, spans: list[Span], non_name_terms: set[str],
